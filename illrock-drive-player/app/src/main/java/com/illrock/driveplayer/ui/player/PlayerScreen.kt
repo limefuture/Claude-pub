@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
@@ -53,6 +55,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -232,21 +235,26 @@ private fun CoverPager(s: PlaybackUi, art: androidx.compose.ui.graphics.ImageBit
         }
     }
 
+    // Cap the cover at ~44% of the screen height so controls always fit on shorter phones.
+    val maxCover = (LocalConfiguration.current.screenHeightDp * 0.44f).dp
     HorizontalPager(
         state = pager,
         contentPadding = PaddingValues(horizontal = 0.dp),
         pageSpacing = 24.dp,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().heightIn(max = maxCover),
         key = { it },
     ) { page ->
+        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
         CoverTile(
             art = if (page == s.index) art else null,
             modifier = Modifier
+                .widthIn(max = maxCover)
                 .fillMaxWidth()
                 .aspectRatio(1f)
                 .shadow(28.dp, RoundedCornerShape(12.dp), ambientColor = Color.Black.copy(alpha = 0.45f), spotColor = Color.Black.copy(alpha = 0.45f)),
             corner = 12.dp,
         )
+        }
     }
 }
 
