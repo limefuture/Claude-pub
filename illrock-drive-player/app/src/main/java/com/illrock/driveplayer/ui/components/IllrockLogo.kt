@@ -25,7 +25,7 @@ fun IllrockLogo(modifier: Modifier = Modifier) {
         }
         drawPath(p, IllrockColors.Accent)
         drawArc(
-            IllrockColors.AccentSoft, startAngle = 200f, sweepAngle = 140f, useCenter = false,
+            IllrockColors.InkSoft, startAngle = 200f, sweepAngle = 140f, useCenter = false,
             topLeft = Offset(c.x - w * 0.2f, c.y + w * 0.30f), size = Size(w * 0.4f, w * 0.25f),
             style = Stroke(w * 0.035f, cap = StrokeCap.Round),
         )

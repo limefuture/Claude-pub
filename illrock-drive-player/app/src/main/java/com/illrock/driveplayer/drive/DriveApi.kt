@@ -54,7 +54,11 @@ class DriveApi(private val client: OkHttpClient) {
     private suspend fun listPage(folderId: String, pageToken: String?): DriveFileList =
         withContext(Dispatchers.IO) {
             val url = "${DriveHttp.API_BASE}/files".toHttpUrl().newBuilder()
-                .addQueryParameter("q", "'$folderId' in parents and trashed = false")
+                .addQueryParameter(
+                    "q",
+                    if (folderId == SHARED_WITH_ME_ID) "sharedWithMe = true and trashed = false"
+                    else "'$folderId' in parents and trashed = false",
+                )
                 .addQueryParameter("fields", "nextPageToken, files($FILE_FIELDS)")
                 .addQueryParameter("orderBy", "folder,name_natural")
                 .addQueryParameter("pageSize", "1000")
@@ -78,6 +82,8 @@ class DriveApi(private val client: OkHttpClient) {
 
     companion object {
         const val ROOT_ID = "root"
+        /** Pseudo folder id for "Shared with me". */
+        const val SHARED_WITH_ME_ID = "sharedWithMe"
         private const val FILE_FIELDS = "id, name, mimeType, size, modifiedTime, parents"
     }
 }

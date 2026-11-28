@@ -4,14 +4,14 @@ import android.app.Application
 import com.illrock.driveplayer.auth.AuthManager
 import com.illrock.driveplayer.drive.DriveApi
 import com.illrock.driveplayer.drive.DriveHttp
-import com.illrock.driveplayer.player.PlayerManager
+import com.illrock.driveplayer.playback.PlayerConnection
 
 /** Manual dependency container – simple and explicit, no DI framework needed. */
 class AppContainer(app: Application) {
     val authManager = AuthManager(app)
     val okHttpClient = DriveHttp.createClient(authManager)
     val driveApi = DriveApi(okHttpClient)
-    val playerManager by lazy { PlayerManager(app, okHttpClient) }
+    val player = PlayerConnection(app)
 }
 
 class IllrockApp : Application() {

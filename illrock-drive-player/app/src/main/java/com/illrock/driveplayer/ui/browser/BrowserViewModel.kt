@@ -5,7 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.illrock.driveplayer.drive.AudioFormats
 import com.illrock.driveplayer.drive.DriveApi
 import com.illrock.driveplayer.drive.DriveFile
-import com.illrock.driveplayer.player.PlayerManager
+import com.illrock.driveplayer.playback.PlayerConnection
 import com.illrock.driveplayer.util.toUserMessage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -18,7 +18,7 @@ import kotlinx.coroutines.launch
 data class FolderRef(val id: String, val name: String)
 
 data class BrowserUiState(
-    val path: List<FolderRef> = listOf(FolderRef(DriveApi.ROOT_ID, "Saját meghajtó")),
+    val path: List<FolderRef>,
     val folders: List<DriveFile> = emptyList(),
     val tracks: List<DriveFile> = emptyList(),
     val unsupportedCount: Int = 0,
@@ -29,14 +29,16 @@ data class BrowserUiState(
     val toast: String? = null,
 ) {
     val current: FolderRef get() = path.last()
+    val parentName: String? get() = path.getOrNull(path.size - 2)?.name
     val canGoUp: Boolean get() = path.size > 1
 }
 
 class BrowserViewModel(
+    root: FolderRef,
     private val drive: DriveApi,
-    private val player: PlayerManager,
+    private val player: PlayerConnection,
 ) : ViewModel() {
-    private val _state = MutableStateFlow(BrowserUiState())
+    private val _state = MutableStateFlow(BrowserUiState(path = listOf(root)))
     val state: StateFlow<BrowserUiState> = _state.asStateFlow()
     private var loadJob: Job? = null
     private var scanJob: Job? = null
@@ -54,7 +56,7 @@ class BrowserViewModel(
         load()
     }
 
-    /** @return false when already at the root (let the system handle Back). */
+    /** @return false when already at the root (the caller then leaves the browser). */
     fun goUp(): Boolean {
         if (!_state.value.canGoUp) return false
         _state.update { it.copy(path = it.path.dropLast(1)) }
@@ -97,18 +99,33 @@ class BrowserViewModel(
         }
     }
 
-    /** Tap on a track: queue the whole folder starting at that track. */
+    /** Tap on a track: queue this folder's tracks starting at that one. */
     fun playTrack(track: DriveFile) {
         val tracks = _state.value.tracks
-        player.play(tracks, tracks.indexOf(track).coerceAtLeast(0), _state.value.current.name)
+        player.playFiles(tracks, tracks.indexOf(track).coerceAtLeast(0), _state.value.current.name)
     }
 
-    fun playCurrentFolder(recursive: Boolean) {
+    fun playNext(track: DriveFile) = player.playNext(listOf(track), _state.value.current.name)
+    fun addToQueue(track: DriveFile) = player.addToQueue(listOf(track), _state.value.current.name)
+
+    fun playCurrentFolder(recursive: Boolean, shuffle: Boolean = false) {
         val cur = _state.value.current
-        playFolder(cur.id, cur.name, recursive)
+        playFolder(cur.id, cur.name, recursive, shuffle)
     }
 
-    fun playFolder(folderId: String, name: String, recursive: Boolean = true) {
+    fun playFolder(folderId: String, name: String, recursive: Boolean = true, shuffle: Boolean = false) =
+        collectFolder(folderId, recursive) { tracks ->
+            player.playFiles(tracks, 0, name, shuffle)
+            "${tracks.size} szám lejátszása: $name" + if (shuffle) " (véletlen sorrend)" else ""
+        }
+
+    fun queueFolder(folderId: String, name: String, next: Boolean) =
+        collectFolder(folderId, recursive = true) { tracks ->
+            if (next) player.playNext(tracks, name) else player.addToQueue(tracks, name)
+            null
+        }
+
+    private fun collectFolder(folderId: String, recursive: Boolean, onTracks: (List<DriveFile>) -> String?) {
         scanJob?.cancel()
         scanJob = viewModelScope.launch {
             _state.update { it.copy(scanProgress = 0) }
@@ -118,12 +135,8 @@ class BrowserViewModel(
                 } else {
                     drive.listChildren(folderId).filter { it.isAudio }
                 }
-                if (tracks.isEmpty()) {
-                    _state.update { it.copy(toast = "Ebben a mappában nincs lejátszható zene.") }
-                } else {
-                    player.play(tracks, 0, name)
-                    _state.update { it.copy(toast = "${tracks.size} szám lejátszása: $name") }
-                }
+                val msg = if (tracks.isEmpty()) "Ebben a mappában nincs lejátszható zene." else onTracks(tracks)
+                if (msg != null) _state.update { it.copy(toast = msg) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

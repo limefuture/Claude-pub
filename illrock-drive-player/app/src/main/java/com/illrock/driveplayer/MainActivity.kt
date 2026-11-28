@@ -1,5 +1,9 @@
 package com.illrock.driveplayer
 
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -8,32 +12,62 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.illrock.driveplayer.auth.AuthState
 import com.illrock.driveplayer.auth.SignInResult
-import com.illrock.driveplayer.ui.browser.BrowserScreen
 import com.illrock.driveplayer.ui.login.LoginScreen
+import com.illrock.driveplayer.ui.shell.AppShell
 import com.illrock.driveplayer.ui.theme.IllrockTheme
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
+    /** Bumped whenever the notification asks us to show the full player. */
+    private val openPlayerRequests = mutableIntStateOf(0)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        handleIntent(intent)
         val container = (application as IllrockApp).container
         setContent {
-            IllrockTheme { AppRoot(container, this) }
+            IllrockTheme { AppRoot(container, this, openPlayerRequests.intValue) }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleIntent(intent)
+    }
+
+    private fun handleIntent(intent: Intent?) {
+        if (intent?.getBooleanExtra(EXTRA_OPEN_PLAYER, false) == true) openPlayerRequests.intValue++
+    }
+
+    override fun onStart() {
+        super.onStart()
+        (application as IllrockApp).container.player.connect()
+    }
+
+    override fun onStop() {
+        (application as IllrockApp).container.player.disconnect()
+        super.onStop()
+    }
+
+    companion object {
+        const val EXTRA_OPEN_PLAYER = "open_player"
     }
 }
 
 @Composable
-private fun AppRoot(container: AppContainer, activity: ComponentActivity) {
+private fun AppRoot(container: AppContainer, activity: ComponentActivity, openPlayerRequests: Int) {
     val auth = container.authManager
     val authState by auth.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
@@ -52,6 +86,14 @@ private fun AppRoot(container: AppContainer, activity: ComponentActivity) {
         }
     }
 
+    // Android 13+: ask once for notification permission so the playback notification is shown.
+    val notifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    LaunchedEffect(authState is AuthState.SignedOut) {
+        if (authState !is AuthState.SignedOut && Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(activity, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+    }
+
     fun signIn() {
         busy = true
         message = null
@@ -68,13 +110,14 @@ private fun AppRoot(container: AppContainer, activity: ComponentActivity) {
 
     when (val s = authState) {
         AuthState.SignedOut -> LoginScreen(busy = busy, message = message, onSignIn = ::signIn)
-        else -> BrowserScreen(
+        else -> AppShell(
             container = container,
-            needsConsent = s is AuthState.NeedsConsent,
             email = when (s) {
                 is AuthState.SignedIn -> s.email
                 is AuthState.NeedsConsent -> s.email
             },
+            needsConsent = s is AuthState.NeedsConsent,
+            openPlayerRequests = openPlayerRequests,
             onReconnect = {
                 if (s is AuthState.NeedsConsent) {
                     consentLauncher.launch(IntentSenderRequest.Builder(s.pendingIntent.intentSender).build())
@@ -82,8 +125,7 @@ private fun AppRoot(container: AppContainer, activity: ComponentActivity) {
             },
             onSignOut = {
                 scope.launch {
-                    container.playerManager.player.stop()
-                    container.playerManager.player.clearMediaItems()
+                    container.player.clearQueue()
                     auth.signOut(activity)
                 }
             },

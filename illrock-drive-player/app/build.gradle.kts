@@ -12,8 +12,8 @@ android {
         applicationId = "com.illrock.driveplayer"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.2.0"
 
         // Web OAuth client ID (not a secret) used by Credential Manager sign-in.
         buildConfigField(
@@ -86,4 +86,5 @@ dependencies {
     implementation(libs.androidx.credentials.play.services.auth)
     implementation(libs.googleid)
     implementation(libs.play.services.auth)
+    implementation(libs.androidx.palette)
 }
