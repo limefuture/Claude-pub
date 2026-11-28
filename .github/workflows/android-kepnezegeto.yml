@@ -7,9 +7,11 @@ on:
       - ".github/workflows/android-kepnezegeto.yml"
   workflow_dispatch:
 
-# A futás csak olvasni tudja a repót, semmit nem írhat bele.
+# Írási jog csak ahhoz kell, hogy az ALÁÍRATLAN APK-t visszategye a branchre.
+# Aláíró kulcs a GitHubon nincs: az aláírás a saját gépen történik
+# (android-kepnezegeto/tools/sign_apk_v2.py).
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -19,8 +21,6 @@ jobs:
         working-directory: android-kepnezegeto
     steps:
       - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -29,32 +29,12 @@ jobs:
         with:
           gradle-version: "8.11.1"
 
-      - name: Aláíró kulcs előkészítése
-        env:
-          KEYSTORE_B64: ${{ secrets.KEPNEZEGETO_KEYSTORE_B64 }}
-          KEYSTORE_PASSWORD: ${{ secrets.KEPNEZEGETO_KEYSTORE_PASSWORD }}
-        run: |
-          KS="$RUNNER_TEMP/release.keystore"
-          if [ -n "$KEYSTORE_B64" ] && [ -n "$KEYSTORE_PASSWORD" ]; then
-            echo "$KEYSTORE_B64" | base64 -d > "$KS"
-            PW="$KEYSTORE_PASSWORD"
-            echo "Állandó kulcs a titkos beállításokból."
-          else
-            PW=$(openssl rand -hex 24)
-            keytool -genkeypair -keystore "$KS" -storetype PKCS12 -storepass "$PW" -keypass "$PW" \
-              -alias kepnezegeto -keyalg RSA -keysize 2048 -validity 365 -dname "CN=Ideiglenes" >/dev/null 2>&1
-            echo "::warning::Nincsenek beállítva a KEPNEZEGETO_KEYSTORE_B64 és KEPNEZEGETO_KEYSTORE_PASSWORD secretek, ezért ideiglenes kulccsal írom alá. Ez az APK nem települ frissítésként a korábbi fölé."
-          fi
-          echo "::add-mask::$PW"
-          echo "KEPNEZEGETO_KEYSTORE=$KS" >> "$GITHUB_ENV"
-          echo "KEPNEZEGETO_KEYSTORE_PASSWORD=$PW" >> "$GITHUB_ENV"
-
-      - name: APK fordítása
+      - name: Aláíratlan APK fordítása
         run: gradle assembleRelease --no-daemon --stacktrace
 
-      - name: APK ellenőrzése (engedélyek, komponensek, aláírás)
+      - name: APK ellenőrzése (engedélyek, komponensek, igazítás)
         run: |
-          APK=app/build/outputs/apk/release/app-release.apk
+          APK=app/build/outputs/apk/release/app-release-unsigned.apk
           BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
           echo "== Engedélyek =="
           "$BT/aapt2" dump permissions "$APK" | tee perms.txt
@@ -65,15 +45,30 @@ jobs:
           echo "== Komponensek =="
           "$BT/aapt2" dump xmltree --file AndroidManifest.xml "$APK" \
             | grep -E "E: (activity|activity-alias|service|receiver|provider)|A: .*(name|exported|permission)\(" || true
-          echo "== Aláírás =="
-          "$BT/apksigner" verify --print-certs "$APK"
-          cp "$APK" "kepnezegeto-1.0.${GITHUB_RUN_NUMBER}.apk"
+          echo "== Igazítás =="
+          "$BT/zipalign" -c -P 16 4 "$APK" && echo "zipalign rendben"
 
-      - name: Kulcs törlése a gépről
-        if: always()
-        run: rm -f "$RUNNER_TEMP/release.keystore"
+      - name: Az aláíró szkript ellenőrzése eldobható kulccsal
+        run: |
+          APK=app/build/outputs/apk/release/app-release-unsigned.apk
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          python3 -m pip install --quiet cryptography
+          T="$RUNNER_TEMP/teszt"; mkdir -p "$T"
+          PW=$(openssl rand -hex 16); printf %s "$PW" > "$T/pw"
+          keytool -genkeypair -keystore "$T/k.p12" -storetype PKCS12 -storepass "$PW" -keypass "$PW" \
+            -alias kepnezegeto -keyalg RSA -keysize 4096 -validity 30 -dname "CN=Teszt" >/dev/null 2>&1
+          python3 tools/sign_apk_v2.py "$APK" "$T/k.p12" "$T/pw" "$T/signed.apk"
+          "$BT/apksigner" verify --verbose --print-certs "$T/signed.apk"
+          rm -rf "$T"
 
-      - uses: actions/upload-artifact@v4
-        with:
-          name: kepnezegeto-apk
-          path: android-kepnezegeto/kepnezegeto-*.apk
+      - name: Aláíratlan APK feltöltése a branchre
+        run: |
+          mkdir -p ../apk-unsigned
+          cp app/build/outputs/apk/release/app-release-unsigned.apk ../apk-unsigned/kepnezegeto-unsigned.apk
+          echo "${GITHUB_RUN_NUMBER} ${GITHUB_SHA}" > ../apk-unsigned/BUILD.txt
+          cd ..
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add apk-unsigned
+          git commit -m "Aláíratlan APK (build ${GITHUB_RUN_NUMBER})"
+          git push origin "HEAD:${GITHUB_REF_NAME}"

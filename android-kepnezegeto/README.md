@@ -25,15 +25,14 @@ Saját használatra készült, internet nélküli képnézegető és diavetítő
 
 ## Fordítás
 
-A GitHub Actions (`.github/workflows/android-kepnezegeto.yml`) minden push után
-lefordítja az aláírt APK-t; a futás oldalán a `kepnezegeto-apk` csomagban letölthető.
+A GitHub Actions (`.github/workflows/android-kepnezegeto.yml`) **aláíratlan** APK-t
+fordít, ellenőrzi (nincs hálózati engedély, helyes igazítás), és az
+`apk-unsigned/` mappába teszi a branchen.
 
-Helyben: `gradle assembleRelease` (Gradle 8.11+, JDK 17, Android SDK 35).
+Az aláírás a saját gépen történik, a kulcs soha nem kerül a GitHubra:
 
-Az aláíró kulcs **nincs a repóban** (a repó nyilvános). A workflow a repó
-titkos beállításaiból veszi: `KEPNEZEGETO_KEYSTORE_B64` (a kulcsfájl base64-ben) és
-`KEPNEZEGETO_KEYSTORE_PASSWORD`. Ha ezek hiányoznak, ideiglenes kulccsal ír alá;
-az így készült APK nem települ frissítésként a korábbi fölé.
+    python3 android-kepnezegeto/tools/sign_apk_v2.py \
+        apk-unsigned/kepnezegeto-unsigned.apk release.keystore jelszo.txt kepnezegeto.apk
 
-Minden build ellenőrzi, hogy nem került-e hálózati engedély az APK-ba, és a
-naplóba kiírja az engedélyeket, a komponenseket és az aláírás ujjlenyomatát.
+A szkript (APK Signature Scheme v2) helyességét minden build a hivatalos
+`apksigner` eszközzel, eldobható kulccsal ellenőrzi.
