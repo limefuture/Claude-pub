@@ -81,21 +81,27 @@ fun BottomDock(
             AnimatedVisibility(visible = playback.hasMedia) {
                 MiniPlayer(playback, onOpenPlayer, onPlayPause, onNext, onPrevious)
             }
-            Row(
-                Modifier.fillMaxWidth().height(56.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Tab.entries.forEach { tab ->
-                    val active = tab == selected
-                    IconButton(onClick = { onSelect(tab) }) {
-                        Icon(
-                            tab.icon, tab.label,
-                            tint = if (active) IllrockColors.Ink else IllrockColors.TextDim.copy(alpha = 0.7f),
-                            modifier = Modifier.size(if (active) 27.dp else 24.dp),
-                        )
-                    }
-                }
+            DockTabs(selected, onSelect)
+        }
+    }
+}
+
+/** The four tab icons. [selected] = null shows them all as inactive (e.g. on the player). */
+@Composable
+fun DockTabs(selected: Tab?, onSelect: (Tab) -> Unit, modifier: Modifier = Modifier) {
+    Row(
+        modifier.fillMaxWidth().height(56.dp),
+        horizontalArrangement = Arrangement.SpaceEvenly,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Tab.entries.forEach { tab ->
+            val active = tab == selected
+            IconButton(onClick = { onSelect(tab) }) {
+                Icon(
+                    tab.icon, tab.label,
+                    tint = if (active) IllrockColors.Ink else IllrockColors.TextDim.copy(alpha = 0.7f),
+                    modifier = Modifier.size(if (active) 27.dp else 24.dp),
+                )
             }
         }
     }

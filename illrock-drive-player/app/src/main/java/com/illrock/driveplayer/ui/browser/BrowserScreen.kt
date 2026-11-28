@@ -31,6 +31,8 @@ import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.StarBorder
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -59,6 +61,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.illrock.driveplayer.drive.AudioFormats
+import com.illrock.driveplayer.drive.DriveApi
 import com.illrock.driveplayer.drive.DriveFile
 import com.illrock.driveplayer.playback.PlaybackUi
 import com.illrock.driveplayer.ui.components.CoverTile
@@ -79,6 +82,8 @@ fun BrowserScreen(
     showMessage: (String) -> Unit,
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
+    val favorites by vm.favoriteFolders.collectAsStateWithLifecycle()
+    val favoriteIds = remember(favorites) { favorites.map { it.id }.toSet() }
 
     BackHandler { if (!vm.goUp()) onExit() }
     LaunchedEffect(state.toast) { state.toast?.let { showMessage(it); vm.toastShown() } }
@@ -92,7 +97,8 @@ fun BrowserScreen(
     ) {
         LazyColumn(Modifier.fillMaxSize().statusBarsPadding(), contentPadding = contentPadding) {
             item(key = "header") {
-                Header(state, rootBackLabel, onBack = { if (!vm.goUp()) onExit() }, vm = vm)
+                Header(state, rootBackLabel, onBack = { if (!vm.goUp()) onExit() }, vm = vm,
+                    isFavorite = state.current.id in favoriteIds)
             }
             if (needsConsent) item(key = "consent") { ReconnectBanner(onReconnect) }
             if (state.scanProgress != null) item(key = "scan") { ScanBanner(state.scanProgress!!, vm::cancelScan) }
@@ -104,7 +110,7 @@ fun BrowserScreen(
                 state.folders.isEmpty() && state.tracks.isEmpty() -> item(key = "empty") { EmptyState(state.unsupportedCount) }
                 else -> {
                     itemsIndexed(state.folders, key = { _, f -> "f" + f.id }) { _, folder ->
-                        FolderRow(folder, state.current.name, vm)
+                        FolderRow(folder, state.current.name, folder.id in favoriteIds, vm)
                     }
                     itemsIndexed(state.tracks, key = { _, t -> "t" + t.id }) { i, track ->
                         TrackRow(
@@ -131,7 +137,7 @@ fun BrowserScreen(
 }
 
 @Composable
-private fun Header(state: BrowserUiState, rootBackLabel: String, onBack: () -> Unit, vm: BrowserViewModel) {
+private fun Header(state: BrowserUiState, rootBackLabel: String, onBack: () -> Unit, vm: BrowserViewModel, isFavorite: Boolean) {
     var menu by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 12.dp)) {
         Row(
@@ -184,6 +190,13 @@ private fun Header(state: BrowserUiState, rootBackLabel: String, onBack: () -> U
                     DropdownMenuItem(text = { Text("Mappa a várólista végére") }, onClick = {
                         menu = false; vm.queueFolder(state.current.id, state.current.name, next = false)
                     })
+                    if (state.current.id != DriveApi.ROOT_ID && state.current.id != DriveApi.SHARED_WITH_ME_ID) {
+                        DropdownMenuItem(
+                            text = { Text(if (isFavorite) "Eltávolítás a kedvencekből" else "Kitűzés a főoldalra (kedvenc)") },
+                            leadingIcon = { Icon(if (isFavorite) Icons.Rounded.Star else Icons.Rounded.StarBorder, null) },
+                            onClick = { menu = false; vm.toggleFavorite(state.current.id, state.current.name) },
+                        )
+                    }
                 }
             }
         }
@@ -191,7 +204,7 @@ private fun Header(state: BrowserUiState, rootBackLabel: String, onBack: () -> U
 }
 
 @Composable
-private fun FolderRow(folder: DriveFile, parentName: String, vm: BrowserViewModel) {
+private fun FolderRow(folder: DriveFile, parentName: String, isFavorite: Boolean, vm: BrowserViewModel) {
     var menu by remember { mutableStateOf(false) }
     Row(
         Modifier.fillMaxWidth()
@@ -205,6 +218,7 @@ private fun FolderRow(folder: DriveFile, parentName: String, vm: BrowserViewMode
             Text(folder.name, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(parentName, style = MaterialTheme.typography.bodySmall, color = IllrockColors.TextDim, maxLines = 1)
         }
+        if (isFavorite) Icon(Icons.Rounded.Star, "Kedvenc", Modifier.size(18.dp), tint = IllrockColors.Accent)
         Box {
             IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, "Mappa menü", tint = IllrockColors.TextDim) }
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
@@ -212,6 +226,10 @@ private fun FolderRow(folder: DriveFile, parentName: String, vm: BrowserViewMode
                 MenuItem("Keverve lejátszás", Icons.Rounded.Shuffle) { menu = false; vm.playFolder(folder.id, folder.name, shuffle = true) }
                 MenuItem("Lejátszás következőként", Icons.AutoMirrored.Rounded.PlaylistPlay) { menu = false; vm.queueFolder(folder.id, folder.name, next = true) }
                 MenuItem("Várólista végére", Icons.AutoMirrored.Rounded.PlaylistAdd) { menu = false; vm.queueFolder(folder.id, folder.name, next = false) }
+                MenuItem(
+                    if (isFavorite) "Eltávolítás a kedvencekből" else "Kitűzés a főoldalra (kedvenc)",
+                    if (isFavorite) Icons.Rounded.Star else Icons.Rounded.StarBorder,
+                ) { menu = false; vm.toggleFavorite(folder.id, folder.name) }
             }
         }
     }

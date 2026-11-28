@@ -2,6 +2,7 @@ package com.illrock.driveplayer
 
 import android.app.Application
 import com.illrock.driveplayer.auth.AuthManager
+import com.illrock.driveplayer.data.FavoriteFolderStore
 import com.illrock.driveplayer.drive.DriveApi
 import com.illrock.driveplayer.drive.DriveHttp
 import com.illrock.driveplayer.playback.PlayerConnection
@@ -12,6 +13,7 @@ class AppContainer(app: Application) {
     val okHttpClient = DriveHttp.createClient(authManager)
     val driveApi = DriveApi(okHttpClient)
     val player = PlayerConnection(app)
+    val favorites = FavoriteFolderStore(app)
 }
 
 class IllrockApp : Application() {

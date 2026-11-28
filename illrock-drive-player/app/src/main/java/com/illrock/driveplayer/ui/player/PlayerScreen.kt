@@ -32,8 +32,8 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Shuffle
-import androidx.compose.material.icons.rounded.SkipNext
-import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material.icons.rounded.FastForward
+import androidx.compose.material.icons.rounded.FastRewind
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -64,6 +64,8 @@ import com.illrock.driveplayer.playback.PlayerConnection
 import com.illrock.driveplayer.ui.components.CoverTile
 import com.illrock.driveplayer.ui.components.formatTime
 import com.illrock.driveplayer.ui.components.rememberArtwork
+import com.illrock.driveplayer.ui.shell.DockTabs
+import com.illrock.driveplayer.ui.shell.Tab
 import com.illrock.driveplayer.ui.theme.IllrockColors
 import com.illrock.driveplayer.ui.theme.MistBackground
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -73,7 +75,7 @@ fun PlayerScreen(
     s: PlaybackUi,
     player: PlayerConnection,
     onClose: () -> Unit,
-    onOpenQueue: () -> Unit,
+    onSelectTab: (Tab) -> Unit,
 ) {
     BackHandler(onBack = onClose)
     val art = rememberArtwork(s.artwork)
@@ -82,120 +84,135 @@ fun PlayerScreen(
     var menuOpen by remember { mutableStateOf(false) }
 
     MistBackground(tint = tint) {
-        Column(
-            Modifier.fillMaxSize().systemBarsPadding().padding(horizontal = 24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onClose) { Icon(Icons.Rounded.KeyboardArrowDown, "Bezárás", Modifier.size(30.dp)) }
-                Spacer(Modifier.weight(1f))
-                if (s.count > 0) {
-                    Text("${s.index + 1} / ${s.count}", style = MaterialTheme.typography.labelLarge, color = IllrockColors.InkSoft)
-                }
-                Spacer(Modifier.weight(1f))
-                IconButton(onClick = onOpenQueue) { Icon(Icons.AutoMirrored.Rounded.QueueMusic, "Várólista") }
-            }
-            Spacer(Modifier.height(12.dp))
-
-            CoverPager(s, art?.image, player)
-
-            Spacer(Modifier.height(28.dp))
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        s.title, style = MaterialTheme.typography.headlineSmall.copy(fontSize = 22.sp),
-                        fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                    )
-                    if (s.subtitle.isNotBlank()) {
-                        Text(s.subtitle, color = IllrockColors.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                }
-                Box {
-                    Box(
-                        Modifier.size(36.dp).clip(CircleShape).border(1.dp, IllrockColors.Line, CircleShape)
-                            .clickable { menuOpen = true },
-                        contentAlignment = Alignment.Center,
-                    ) { Icon(Icons.Rounded.MoreVert, "Menü", Modifier.size(20.dp)) }
-                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                        DropdownMenuItem(text = { Text("Várólista") }, onClick = { menuOpen = false; onOpenQueue() })
-                        DropdownMenuItem(text = { Text("Várólista törlése") }, onClick = {
-                            menuOpen = false; player.clearQueue(); onClose()
-                        })
-                    }
-                }
-            }
-
-            Spacer(Modifier.height(22.dp))
-            val progress = if (s.durationMs > 0) s.positionMs.toFloat() / s.durationMs else 0f
-            WaveSeekBar(
-                seed = s.fileId,
-                progress = progress.coerceIn(0f, 1f),
-                onScrub = { scrubFraction = it },
-                onSeek = { f -> if (s.durationMs > 0) player.seekTo((f * s.durationMs).toLong()) },
-            )
-            Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                val shownPos = scrubFraction?.let { (it * s.durationMs).toLong() } ?: s.positionMs
-                Text(formatTime(shownPos), style = MaterialTheme.typography.labelMedium, color = IllrockColors.InkSoft)
-                Spacer(Modifier.weight(1f))
-                Text(formatTime(s.durationMs), style = MaterialTheme.typography.labelMedium, color = IllrockColors.InkSoft)
-            }
-
-            Spacer(Modifier.height(6.dp))
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                ModeButton(
-                    icon = if (s.repeatMode == Player.REPEAT_MODE_ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
-                    active = s.repeatMode != Player.REPEAT_MODE_OFF,
-                    label = when (s.repeatMode) {
-                        Player.REPEAT_MODE_ONE -> "Ismétlés: egy szám"
-                        Player.REPEAT_MODE_ALL -> "Ismétlés: teljes lista"
-                        else -> "Ismétlés: ki"
-                    },
-                    onClick = player::cycleRepeat,
-                )
-                Spacer(Modifier.weight(1f))
-                FormatChip(s.formatInfo)
-                Spacer(Modifier.weight(1f))
-                ModeButton(
-                    icon = Icons.Rounded.Shuffle,
-                    active = s.shuffle,
-                    label = if (s.shuffle) "Véletlen sorrend: be" else "Véletlen sorrend: ki",
-                    onClick = player::toggleShuffle,
-                )
-            }
-
-            Spacer(Modifier.weight(1f))
-            Row(
-                Modifier.fillMaxWidth().padding(bottom = 36.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically,
+        Column(Modifier.fillMaxSize().systemBarsPadding()) {
+            Column(
+                Modifier.weight(1f).padding(horizontal = 28.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                IconButton(onClick = player::previous, Modifier.size(64.dp)) {
-                    Icon(Icons.Rounded.SkipPrevious, "Előző", Modifier.size(40.dp))
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onClose) {
+                        Icon(Icons.Rounded.KeyboardArrowDown, "Bezárás", Modifier.size(30.dp), tint = IllrockColors.Ink.copy(alpha = 0.55f))
+                    }
                 }
-                Box(
-                    Modifier.size(80.dp).clip(CircleShape).background(IllrockColors.Ink).clickable(onClick = player::togglePlayPause),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (s.isBuffering) CircularProgressIndicator(Modifier.size(80.dp), color = IllrockColors.Accent, strokeWidth = 2.dp)
-                    Icon(
-                        if (s.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                        if (s.isPlaying) "Szünet" else "Lejátszás",
-                        tint = Color.White, modifier = Modifier.size(44.dp),
+                Spacer(Modifier.height(4.dp))
+
+                CoverPager(s, art?.image, player)
+
+                Spacer(Modifier.height(36.dp))
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            s.title, style = MaterialTheme.typography.headlineSmall.copy(fontSize = 22.sp),
+                            fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                        )
+                        if (s.subtitle.isNotBlank()) {
+                            Text(
+                                s.subtitle, color = IllrockColors.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(top = 4.dp),
+                            )
+                        }
+                    }
+                    Box {
+                        Box(
+                            Modifier.size(36.dp).clip(CircleShape).border(1.dp, IllrockColors.Line, CircleShape)
+                                .clickable { menuOpen = true },
+                            contentAlignment = Alignment.Center,
+                        ) { Icon(Icons.Rounded.MoreVert, "Menü", Modifier.size(20.dp)) }
+                        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                            DropdownMenuItem(
+                                text = { Text("Várólista") },
+                                leadingIcon = { Icon(Icons.AutoMirrored.Rounded.QueueMusic, null) },
+                                onClick = { menuOpen = false; onSelectTab(Tab.Queue) },
+                            )
+                            DropdownMenuItem(text = { Text("Várólista törlése") }, onClick = {
+                                menuOpen = false; player.clearQueue(); onClose()
+                            })
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(30.dp))
+                val progress = if (s.durationMs > 0) s.positionMs.toFloat() / s.durationMs else 0f
+                WaveSeekBar(
+                    seed = s.fileId,
+                    progress = progress.coerceIn(0f, 1f),
+                    onScrub = { scrubFraction = it },
+                    onSeek = { f -> if (s.durationMs > 0) player.seekTo((f * s.durationMs).toLong()) },
+                )
+                Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    val shownPos = scrubFraction?.let { (it * s.durationMs).toLong() } ?: s.positionMs
+                    Text(formatTime(shownPos), style = MaterialTheme.typography.labelMedium, color = IllrockColors.InkSoft)
+                    Spacer(Modifier.weight(1f))
+                    Text(formatTime(s.durationMs), style = MaterialTheme.typography.labelMedium, color = IllrockColors.InkSoft)
+                }
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    ModeButton(
+                        icon = if (s.repeatMode == Player.REPEAT_MODE_ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
+                        active = s.repeatMode != Player.REPEAT_MODE_OFF,
+                        label = when (s.repeatMode) {
+                            Player.REPEAT_MODE_ONE -> "Ismétlés: egy szám"
+                            Player.REPEAT_MODE_ALL -> "Ismétlés: teljes lista"
+                            else -> "Ismétlés: ki"
+                        },
+                        onClick = player::cycleRepeat,
+                    )
+                    Spacer(Modifier.weight(1f))
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        FormatChip(s.formatInfo)
+                        if (s.count > 0) {
+                            Text(
+                                "${s.index + 1} / ${s.count}", style = MaterialTheme.typography.labelSmall,
+                                color = IllrockColors.InkSoft, modifier = Modifier.padding(top = 2.dp),
+                            )
+                        }
+                    }
+                    Spacer(Modifier.weight(1f))
+                    ModeButton(
+                        icon = Icons.Rounded.Shuffle,
+                        active = s.shuffle,
+                        label = if (s.shuffle) "Véletlen sorrend: be" else "Véletlen sorrend: ki",
+                        onClick = player::toggleShuffle,
                     )
                 }
-                IconButton(onClick = player::next, Modifier.size(64.dp)) {
-                    Icon(Icons.Rounded.SkipNext, "Következő", Modifier.size(40.dp))
+
+                Spacer(Modifier.weight(1f))
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton(onClick = player::previous, Modifier.size(72.dp)) {
+                        Icon(Icons.Rounded.FastRewind, "Előző", Modifier.size(44.dp), tint = ControlInk)
+                    }
+                    Box(
+                        Modifier.size(96.dp).clip(CircleShape).clickable(onClick = player::togglePlayPause),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (s.isBuffering) CircularProgressIndicator(Modifier.size(84.dp), color = IllrockColors.Accent, strokeWidth = 2.dp)
+                        Icon(
+                            if (s.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                            if (s.isPlaying) "Szünet" else "Lejátszás",
+                            tint = ControlInk, modifier = Modifier.size(76.dp),
+                        )
+                    }
+                    IconButton(onClick = player::next, Modifier.size(72.dp)) {
+                        Icon(Icons.Rounded.FastForward, "Következő", Modifier.size(44.dp), tint = ControlInk)
+                    }
                 }
+                if (s.error != null) {
+                    Text(
+                        s.error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(top = 8.dp),
+                    )
+                }
+                Spacer(Modifier.weight(0.6f))
             }
-            if (s.error != null) {
-                Text(
-                    s.error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.padding(bottom = 12.dp),
-                )
-            }
+            DockTabs(selected = null, onSelect = onSelectTab, modifier = Modifier.padding(bottom = 8.dp))
         }
     }
 }
+
+private val ControlInk = IllrockColors.Ink.copy(alpha = 0.62f)
 
 /** Swipe the cover left/right to change track. */
 @Composable
@@ -227,8 +244,8 @@ private fun CoverPager(s: PlaybackUi, art: androidx.compose.ui.graphics.ImageBit
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(1f)
-                .shadow(20.dp, RoundedCornerShape(10.dp), ambientColor = Color.Black.copy(alpha = 0.35f)),
-            corner = 10.dp,
+                .shadow(28.dp, RoundedCornerShape(12.dp), ambientColor = Color.Black.copy(alpha = 0.45f), spotColor = Color.Black.copy(alpha = 0.45f)),
+            corner = 12.dp,
         )
     }
 }

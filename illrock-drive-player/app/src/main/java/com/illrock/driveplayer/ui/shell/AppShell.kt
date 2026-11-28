@@ -49,7 +49,9 @@ import com.illrock.driveplayer.ui.player.PlayerScreen
 import com.illrock.driveplayer.ui.queue.QueueScreen
 import com.illrock.driveplayer.ui.theme.IllrockColors
 import com.illrock.driveplayer.ui.theme.MistBackground
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import com.illrock.driveplayer.util.toUserMessage
 
 @Composable
 fun AppShell(
@@ -63,8 +65,10 @@ fun AppShell(
     val player = container.player
     val playback by player.state.collectAsStateWithLifecycle()
     val queue by player.queue.collectAsStateWithLifecycle()
+    val favorites by container.favorites.folders.collectAsStateWithLifecycle()
     var tab by rememberSaveable { mutableStateOf(Tab.Library) }
-    var browserRoot by rememberSaveable { mutableStateOf<String?>(null) } // LibraryEntry name
+    // LibraryEntry name, or "fav:<folderId>" for a pinned folder.
+    var browserRoot by rememberSaveable { mutableStateOf<String?>(null) }
     var playerOpen by rememberSaveable { mutableStateOf(false) }
     var dockHeightPx by remember { mutableIntStateOf(0) }
     val snackbar = remember { SnackbarHostState() }
@@ -83,21 +87,44 @@ fun AppShell(
         Box(Modifier.fillMaxSize()) {
             when (tab) {
                 Tab.Library -> {
-                    val root = browserRoot?.let { LibraryEntry.valueOf(it) }
-                    if (root == null) {
+                    val rootKey = browserRoot
+                    val fav = rootKey?.removePrefix("fav:")?.takeIf { rootKey.startsWith("fav:") }
+                        ?.let { id -> favorites.firstOrNull { it.id == id } }
+                    if (rootKey == null || (rootKey.startsWith("fav:") && fav == null)) {
                         LibraryHomeScreen(
                             email = email,
+                            favorites = favorites,
                             contentPadding = dockPadding,
                             onOpen = { browserRoot = it.name },
+                            onOpenFavorite = { browserRoot = "fav:" + it.id },
+                            onPlayFavorite = { f, shuffle ->
+                                scope.launch {
+                                    showMessage("Számok keresése: ${f.name}…")
+                                    try {
+                                        val tracks = container.driveApi.listAudioRecursive(f.id)
+                                        if (tracks.isEmpty()) showMessage("Ebben a mappában nincs lejátszható zene.")
+                                        else player.playFiles(tracks, 0, f.name, shuffle)
+                                    } catch (e: CancellationException) {
+                                        throw e
+                                    } catch (e: Exception) {
+                                        showMessage(e.toUserMessage())
+                                    }
+                                }
+                            },
+                            onRemoveFavorite = {
+                                container.favorites.remove(it.id)
+                                showMessage("\u201E${it.name}\u201D eltávolítva a főoldalról")
+                            },
                             onSignOut = onSignOut,
                         )
                     } else {
-                        val ref = when (root) {
-                            LibraryEntry.Shared -> FolderRef(DriveApi.SHARED_WITH_ME_ID, "Velem megosztott")
+                        val ref = when {
+                            fav != null -> FolderRef(fav.id, fav.name)
+                            rootKey == LibraryEntry.Shared.name -> FolderRef(DriveApi.SHARED_WITH_ME_ID, "Velem megosztott")
                             else -> FolderRef(DriveApi.ROOT_ID, "Saját meghajtó")
                         }
-                        val vm: BrowserViewModel = viewModel(key = "browser-${root.name}") {
-                            BrowserViewModel(ref, container.driveApi, player)
+                        val vm: BrowserViewModel = viewModel(key = "browser-$rootKey") {
+                            BrowserViewModel(ref, container.driveApi, player, container.favorites)
                         }
                         BrowserScreen(
                             vm = vm,
@@ -139,7 +166,7 @@ fun AppShell(
                     s = playback,
                     player = player,
                     onClose = { playerOpen = false },
-                    onOpenQueue = { playerOpen = false; tab = Tab.Queue },
+                    onSelectTab = { playerOpen = false; tab = it },
                 )
             }
         }

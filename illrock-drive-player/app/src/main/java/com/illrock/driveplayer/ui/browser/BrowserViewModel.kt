@@ -2,6 +2,8 @@ package com.illrock.driveplayer.ui.browser
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.illrock.driveplayer.data.FavoriteFolder
+import com.illrock.driveplayer.data.FavoriteFolderStore
 import com.illrock.driveplayer.drive.AudioFormats
 import com.illrock.driveplayer.drive.DriveApi
 import com.illrock.driveplayer.drive.DriveFile
@@ -37,7 +39,9 @@ class BrowserViewModel(
     root: FolderRef,
     private val drive: DriveApi,
     private val player: PlayerConnection,
+    private val favorites: FavoriteFolderStore,
 ) : ViewModel() {
+    val favoriteFolders = favorites.folders
     private val _state = MutableStateFlow(BrowserUiState(path = listOf(root)))
     val state: StateFlow<BrowserUiState> = _state.asStateFlow()
     private var loadJob: Job? = null
@@ -144,6 +148,14 @@ class BrowserViewModel(
             } finally {
                 _state.update { it.copy(scanProgress = null) }
             }
+        }
+    }
+
+    fun toggleFavorite(id: String, name: String) {
+        val parent = _state.value.current.name.takeIf { id != _state.value.current.id } ?: _state.value.parentName
+        val nowFav = favorites.toggle(FavoriteFolder(id, name, parent))
+        _state.update {
+            it.copy(toast = if (nowFav) "\u201E$name\u201D a kedvencek közé került" else "\u201E$name\u201D eltávolítva a kedvencek közül")
         }
     }
 

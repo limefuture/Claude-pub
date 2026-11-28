@@ -70,6 +70,7 @@ fun MistBackground(modifier: Modifier = Modifier, tint: Color? = null, content: 
     Box(
         modifier
             .fillMaxSize()
+            .background(IllrockColors.Background) // opaque base: nothing underneath may show through
             .background(
                 Brush.verticalGradient(
                     0f to (tint?.copy(alpha = 0.85f) ?: IllrockColors.BackgroundTop),
