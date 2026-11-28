@@ -154,6 +154,7 @@ fun BrowserScreen(state: AppState) {
                                 )
                             }) { Icon(Icons.Filled.PlayArrow, "Diavetítés ebből a mappából") }
                         }
+                        OrientationToggleButton()
                         IconButton(onClick = { state.push(Screen.Playlists) }) {
                             Icon(Icons.Filled.PlaylistPlay, "Lejátszási listák")
                         }

@@ -1,5 +1,6 @@
 package hu.kepnezegeto
 
+import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.os.Bundle
 import android.os.Environment
@@ -22,11 +23,21 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        WindowMode.inMultiWindow = isInMultiWindowMode
         val app = application as App
         setContent {
             AppTheme {
                 AppRoot(app.playlists)
             }
+        }
+    }
+
+    override fun onMultiWindowModeChanged(isInMultiWindowMode: Boolean, newConfig: Configuration) {
+        super.onMultiWindowModeChanged(isInMultiWindowMode, newConfig)
+        WindowMode.inMultiWindow = isInMultiWindowMode
+        // Teljes képernyőre visszatérve ismét a telefon forgatása dönt.
+        if (!isInMultiWindowMode) {
+            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         }
     }
 

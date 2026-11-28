@@ -108,6 +108,7 @@ fun ViewerScreen(state: AppState, images: List<File>, start: Int) {
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
+                OrientationToggleButton(tint = Color.White)
                 IconButton(onClick = { rotations[current] = (rotations[current] ?: 0) - 90 }) {
                     Icon(Icons.Filled.RotateLeft, "Forgatás balra", tint = Color.White)
                 }

@@ -195,6 +195,7 @@ private fun SlideshowPlayer(state: AppState, images: List<File>, settings: Slide
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
+                OrientationToggleButton(tint = Color.White)
                 IconButton(onClick = { rotations[index] = (rotations[index] ?: 0) - 90 }) {
                     Icon(Icons.Filled.RotateLeft, "Forgatás balra", tint = Color.White)
                 }

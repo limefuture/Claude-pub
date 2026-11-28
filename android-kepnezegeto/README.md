@@ -14,6 +14,7 @@ Saját használatra készült, internet nélküli képnézegető és diavetítő
   a fájl nem változik).
 - **Dupla koppintás**: 1. kitölti a képernyőt → 2. belenagyít a koppintás helyére →
   3. vissza a teljes képre.
+- Lebegő ablakban a forgatás ikonnal válthatsz álló és fekvő ablak között.
 - Diavetítés közben: koppintásra vezérlők (szünet, előző/következő, forgatás),
   húzással lapozás, nagyításkor az időzítő megáll.
 
@@ -29,5 +30,10 @@ lefordítja az aláírt APK-t; a futás oldalán a `kepnezegeto-apk` csomagban l
 
 Helyben: `gradle assembleRelease` (Gradle 8.11+, JDK 17, Android SDK 35).
 
-Az aláíró kulcs (`app/signing.keystore`) szándékosan a repóban van, hogy minden új
-APK frissítésként települjön a régi fölé. Csak saját használatra.
+Az aláíró kulcs **nincs a repóban** (a repó nyilvános). A workflow a repó
+titkos beállításaiból veszi: `KEPNEZEGETO_KEYSTORE_B64` (a kulcsfájl base64-ben) és
+`KEPNEZEGETO_KEYSTORE_PASSWORD`. Ha ezek hiányoznak, ideiglenes kulccsal ír alá;
+az így készült APK nem települ frissítésként a korábbi fölé.
+
+Minden build ellenőrzi, hogy nem került-e hálózati engedély az APK-ba, és a
+naplóba kiírja az engedélyeket, a komponenseket és az aláírás ujjlenyomatát.

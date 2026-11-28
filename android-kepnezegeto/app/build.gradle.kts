@@ -17,15 +17,22 @@ android {
         versionName = "1.0." + (System.getenv("GITHUB_RUN_NUMBER") ?: "0")
     }
 
+    // Az aláíró kulcs NINCS a repóban (a repó nyilvános). A GitHub Actions a
+    // titkos beállításokból (secrets) teszi a fájlt a gépre, és környezeti
+    // változókban adja át az útvonalát és a jelszavát.
+    val keystorePath: String? = System.getenv("KEPNEZEGETO_KEYSTORE")
+    val keystorePassword: String? = System.getenv("KEPNEZEGETO_KEYSTORE_PASSWORD")
+    val hasReleaseKey = keystorePath != null && keystorePassword != null
+
     signingConfigs {
-        // Saját használatra szánt, a repóban tárolt kulcs: így minden build
-        // ugyanazzal az aláírással készül, és az új verzió felülírja a régit.
-        create("local") {
-            storeFile = file("signing.keystore")
-            storeType = "pkcs12"
-            storePassword = "kepnezegeto"
-            keyAlias = "kepnezegeto"
-            keyPassword = "kepnezegeto"
+        if (hasReleaseKey) {
+            create("release") {
+                storeFile = file(keystorePath!!)
+                storeType = "pkcs12"
+                storePassword = keystorePassword
+                keyAlias = "kepnezegeto"
+                keyPassword = keystorePassword
+            }
         }
     }
 
@@ -34,10 +41,7 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            signingConfig = signingConfigs.getByName("local")
-        }
-        debug {
-            signingConfig = signingConfigs.getByName("local")
+            signingConfig = if (hasReleaseKey) signingConfigs.getByName("release") else null
         }
     }
 

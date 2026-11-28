@@ -7,6 +7,10 @@ on:
       - ".github/workflows/android-kepnezegeto.yml"
   workflow_dispatch:
 
+# A futás csak olvasni tudja a repót, semmit nem írhat bele.
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -15,6 +19,8 @@ jobs:
         working-directory: android-kepnezegeto
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -22,10 +28,51 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.11.1"
+
+      - name: Aláíró kulcs előkészítése
+        env:
+          KEYSTORE_B64: ${{ secrets.KEPNEZEGETO_KEYSTORE_B64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEPNEZEGETO_KEYSTORE_PASSWORD }}
+        run: |
+          KS="$RUNNER_TEMP/release.keystore"
+          if [ -n "$KEYSTORE_B64" ] && [ -n "$KEYSTORE_PASSWORD" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$KS"
+            PW="$KEYSTORE_PASSWORD"
+            echo "Állandó kulcs a titkos beállításokból."
+          else
+            PW=$(openssl rand -hex 24)
+            keytool -genkeypair -keystore "$KS" -storetype PKCS12 -storepass "$PW" -keypass "$PW" \
+              -alias kepnezegeto -keyalg RSA -keysize 2048 -validity 365 -dname "CN=Ideiglenes" >/dev/null 2>&1
+            echo "::warning::Nincsenek beállítva a KEPNEZEGETO_KEYSTORE_B64 és KEPNEZEGETO_KEYSTORE_PASSWORD secretek, ezért ideiglenes kulccsal írom alá. Ez az APK nem települ frissítésként a korábbi fölé."
+          fi
+          echo "::add-mask::$PW"
+          echo "KEPNEZEGETO_KEYSTORE=$KS" >> "$GITHUB_ENV"
+          echo "KEPNEZEGETO_KEYSTORE_PASSWORD=$PW" >> "$GITHUB_ENV"
+
       - name: APK fordítása
         run: gradle assembleRelease --no-daemon --stacktrace
-      - name: APK átnevezése
-        run: cp app/build/outputs/apk/release/app-release.apk "kepnezegeto-1.0.${GITHUB_RUN_NUMBER}.apk"
+
+      - name: APK ellenőrzése (engedélyek, komponensek, aláírás)
+        run: |
+          APK=app/build/outputs/apk/release/app-release.apk
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          echo "== Engedélyek =="
+          "$BT/aapt2" dump permissions "$APK" | tee perms.txt
+          if grep -qE "android.permission.(INTERNET|ACCESS_NETWORK_STATE|ACCESS_WIFI_STATE)" perms.txt; then
+            echo "::error::Hálózati engedély került az APK-ba!"
+            exit 1
+          fi
+          echo "== Komponensek =="
+          "$BT/aapt2" dump xmltree --file AndroidManifest.xml "$APK" \
+            | grep -E "E: (activity|activity-alias|service|receiver|provider)|A: .*(name|exported|permission)\(" || true
+          echo "== Aláírás =="
+          "$BT/apksigner" verify --print-certs "$APK"
+          cp "$APK" "kepnezegeto-1.0.${GITHUB_RUN_NUMBER}.apk"
+
+      - name: Kulcs törlése a gépről
+        if: always()
+        run: rm -f "$RUNNER_TEMP/release.keystore"
+
       - uses: actions/upload-artifact@v4
         with:
           name: kepnezegeto-apk
