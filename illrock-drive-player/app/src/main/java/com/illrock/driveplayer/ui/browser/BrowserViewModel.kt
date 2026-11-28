@@ -16,6 +16,19 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import com.illrock.driveplayer.data.db.TrackEntity
+import com.illrock.driveplayer.library.LibraryRepository
+import com.illrock.driveplayer.sort.SortPrefs
+import com.illrock.driveplayer.sort.SortSpec
+import com.illrock.driveplayer.sort.comparatorFor
 
 data class FolderRef(val id: String, val name: String)
 
@@ -40,15 +53,36 @@ class BrowserViewModel(
     private val drive: DriveApi,
     private val player: PlayerConnection,
     private val favorites: FavoriteFolderStore,
+    private val library: LibraryRepository,
+    private val sortPrefs: SortPrefs,
 ) : ViewModel() {
     val favoriteFolders = favorites.folders
+    val sort: StateFlow<SortSpec> = sortPrefs.flow(SORT_KEY)
+    /** Tags/covers of files that are already in the library. */
+    val known: StateFlow<Map<String, TrackEntity>> = library.tracksById
     private val _state = MutableStateFlow(BrowserUiState(path = listOf(root)))
     val state: StateFlow<BrowserUiState> = _state.asStateFlow()
     private var loadJob: Job? = null
     private var scanJob: Job? = null
     private val cache = mutableMapOf<String, List<DriveFile>>()
 
-    init { load() }
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val folderCovers: StateFlow<Map<String, String?>> = _state
+        .map { st -> st.folders.take(900).map { it.id } }
+        .distinctUntilChanged()
+        .flatMapLatest { ids ->
+            if (ids.isEmpty()) flowOf(emptyMap())
+            else library.dao.observeFolders(ids).map { list -> list.associate { it.folderId to it.coverPath } }
+        }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
+
+    init {
+        load()
+        // Re-sort the visible folder whenever the sort order changes.
+        viewModelScope.launch { sort.drop(1).collect { cache[_state.value.current.id]?.let(::show) } }
+    }
+
+    fun setSort(spec: SortSpec) = sortPrefs.set(SORT_KEY, spec)
 
     fun open(folder: DriveFile) {
         _state.update { it.copy(path = it.path + FolderRef(folder.id, folder.name)) }
@@ -92,12 +126,13 @@ class BrowserViewModel(
     }
 
     private fun show(children: List<DriveFile>) {
+        val cmp = comparatorFor<DriveFile>(sort.value)
         _state.update {
             it.copy(
                 isLoading = false,
                 error = null,
-                folders = children.filter { f -> f.isFolder },
-                tracks = children.filter { f -> f.isAudio },
+                folders = children.filter { f -> f.isFolder }.sortedWith(cmp),
+                tracks = children.filter { f -> f.isAudio }.sortedWith(cmp),
                 unsupportedCount = children.count { f -> AudioFormats.isUnsupportedAudio(f.name, f.mimeType) },
             )
         }
@@ -135,9 +170,9 @@ class BrowserViewModel(
             _state.update { it.copy(scanProgress = 0) }
             try {
                 val tracks = if (recursive) {
-                    drive.listAudioRecursive(folderId) { n -> _state.update { it.copy(scanProgress = n) } }
+                    drive.listAudioRecursive(folderId, sort.value) { n -> _state.update { it.copy(scanProgress = n) } }
                 } else {
-                    drive.listChildren(folderId).filter { it.isAudio }
+                    drive.listChildren(folderId).filter { it.isAudio }.sortedWith(comparatorFor(sort.value))
                 }
                 val msg = if (tracks.isEmpty()) "Ebben a mappában nincs lejátszható zene." else onTracks(tracks)
                 if (msg != null) _state.update { it.copy(toast = msg) }
@@ -160,5 +195,7 @@ class BrowserViewModel(
     }
 
     fun cancelScan() { scanJob?.cancel() }
+
+    companion object { const val SORT_KEY = "browser" }
     fun toastShown() = _state.update { it.copy(toast = null) }
 }

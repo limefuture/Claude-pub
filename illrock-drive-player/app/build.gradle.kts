@@ -2,7 +2,10 @@ plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
+    alias(libs.plugins.ksp)
 }
+
+val withScreenshots = project.hasProperty("screenshots")
 
 android {
     namespace = "com.illrock.driveplayer"
@@ -12,8 +15,8 @@ android {
         applicationId = "com.illrock.driveplayer"
         minSdk = 26
         targetSdk = 36
-        versionCode = 3
-        versionName = "0.2.1"
+        versionCode = 4
+        versionName = "0.3.0"
 
         // Web OAuth client ID (not a secret) used by Credential Manager sign-in.
         buildConfigField(
@@ -50,6 +53,11 @@ android {
 
     testOptions {
         unitTests.isIncludeAndroidResources = true
+    }
+
+    // Screenshot tests (Robolectric) are opt-in: ./gradlew testDebugUnitTest -Pscreenshots
+    if (withScreenshots) {
+        sourceSets.getByName("test").java.srcDir("src/screenshotTest/java")
     }
 
     buildFeatures {
@@ -91,13 +99,21 @@ dependencies {
     implementation(libs.googleid)
     implementation(libs.play.services.auth)
     implementation(libs.androidx.palette)
+    implementation(libs.androidx.room.runtime)
+    implementation(libs.androidx.room.ktx)
+    ksp(libs.androidx.room.compiler)
+    implementation(libs.androidx.work.runtime.ktx)
+    implementation(libs.coil.compose)
 
     // Screenshot tests rendered on the JVM (no device needed): ./gradlew testDebugUnitTest
     testImplementation(libs.junit)
-    testImplementation(libs.robolectric)
-    testImplementation(libs.roborazzi)
-    testImplementation(libs.roborazzi.compose)
-    testImplementation(platform(libs.androidx.compose.bom))
-    testImplementation(libs.androidx.compose.ui.test.junit4)
+    testImplementation(libs.kotlinx.coroutines.android)
+    if (withScreenshots) {
+        testImplementation(libs.robolectric)
+        testImplementation(libs.roborazzi)
+        testImplementation(libs.roborazzi.compose)
+        testImplementation(platform(libs.androidx.compose.bom))
+        testImplementation(libs.androidx.compose.ui.test.junit4)
+    }
     debugImplementation(libs.androidx.compose.ui.test.manifest)
 }

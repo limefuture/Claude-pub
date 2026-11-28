@@ -1,6 +1,9 @@
 package com.illrock.driveplayer.playback
 
+import android.net.Uri
 import android.os.Bundle
+import com.illrock.driveplayer.data.db.TrackEntity
+import java.io.File
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import com.illrock.driveplayer.drive.AudioFormats
@@ -24,7 +27,8 @@ object MediaKeys {
     fun fileIdOf(mediaId: String) = mediaId.substringBefore('#')
 }
 
-fun DriveFile.toMediaItem(folderName: String?): MediaItem {
+fun DriveFile.toMediaItem(folderName: String?, known: TrackEntity? = null): MediaItem {
+    if (known != null) return known.toMediaItem()
     val extras = Bundle().apply {
         putString(MediaKeys.FILE_ID, id)
         putString(MediaKeys.EXT, AudioFormats.extensionOf(name))
@@ -58,3 +62,33 @@ val MediaItem.fileId: String get() = MediaKeys.fileIdOf(mediaId)
 fun MediaMetadata.subtitleLine(): String =
     listOfNotNull(artist?.toString()?.takeIf { it.isNotBlank() }, albumTitle?.toString()?.takeIf { it.isNotBlank() })
         .distinct().joinToString(" - ")
+
+/** Library track → MediaItem with real tags and the cached cover (shown before streaming starts). */
+fun TrackEntity.toMediaItem(): MediaItem {
+    val extras = Bundle().apply {
+        putString(MediaKeys.FILE_ID, fileId)
+        putString(MediaKeys.EXT, extension)
+        size?.let { putLong(MediaKeys.SIZE, it) }
+        putString(MediaKeys.FOLDER, folderName)
+    }
+    return MediaItem.Builder()
+        .setMediaId(MediaKeys.newEntryId(fileId))
+        .setUri(DriveHttp.mediaUrl(fileId))
+        .setMediaMetadata(
+            MediaMetadata.Builder()
+                .setTitle(title)
+                .setArtist(artist)
+                .setAlbumTitle(album)
+                .setAlbumArtist(albumArtist)
+                .setTrackNumber(trackNumber)
+                .setReleaseYear(year)
+                .setGenre(genre)
+                .setDurationMs(durationMs)
+                .apply { coverPath?.let { setArtworkUri(Uri.fromFile(File(it))) } }
+                .setIsPlayable(true)
+                .setIsBrowsable(false)
+                .setExtras(extras)
+                .build()
+        )
+        .build()
+}

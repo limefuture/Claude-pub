@@ -15,6 +15,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.height
+import android.text.format.DateUtils
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.TextButton
+import com.illrock.driveplayer.library.ScanProgress
+import com.illrock.driveplayer.library.ScanStatus
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -55,9 +62,9 @@ import com.illrock.driveplayer.ui.theme.IllrockColors
 enum class LibraryEntry(val label: String, val icon: ImageVector, val available: Boolean, val note: String? = null) {
     MyDrive("Mappaszerkezet", Icons.Rounded.Storage, true),
     Shared("Velem megosztott", Icons.Rounded.FolderShared, true),
-    Artists("Előadók", Icons.Rounded.Person, false, "3. fázis"),
-    Albums("Albumok", Icons.Rounded.Album, false, "3. fázis"),
-    Songs("Dalok", Icons.Rounded.MusicNote, false, "3. fázis"),
+    Artists("Előadók", Icons.Rounded.Person, true),
+    Albums("Albumok", Icons.Rounded.Album, true),
+    Songs("Dalok", Icons.Rounded.MusicNote, true),
     Playlists("Lejátszási listák", Icons.AutoMirrored.Rounded.PlaylistPlay, false, "4. fázis"),
     Favorites("Kedvencek", Icons.Rounded.Favorite, false, "4. fázis"),
 }
@@ -66,6 +73,9 @@ enum class LibraryEntry(val label: String, val icon: ImageVector, val available:
 fun LibraryHomeScreen(
     email: String?,
     favorites: List<FavoriteFolder>,
+    scan: ScanStatus,
+    onRefreshLibrary: () -> Unit,
+    onCancelScan: () -> Unit,
     contentPadding: PaddingValues,
     onOpen: (LibraryEntry) -> Unit,
     onOpenFavorite: (FavoriteFolder) -> Unit,
@@ -88,6 +98,7 @@ fun LibraryHomeScreen(
                 }
             }
         }
+        item(key = "scan") { ScanCard(scan, favorites.isNotEmpty(), onRefreshLibrary, onCancelScan) }
         LibraryEntry.entries.forEach { entry ->
             item(key = entry.name) { EntryRow(entry, onOpen) }
             if (entry == LibraryEntry.MyDrive) {
@@ -188,6 +199,53 @@ private fun FavoriteRow(
                     onClick = { menu = false; onPlay(fav, true) })
                 DropdownMenuItem(text = { Text("Eltávolítás a főoldalról") }, leadingIcon = { Icon(Icons.Rounded.StarBorder, null) },
                     onClick = { menu = false; onRemove(fav) })
+            }
+        }
+    }
+}
+
+@Composable
+private fun ScanCard(s: ScanStatus, hasFolders: Boolean, onRefresh: () -> Unit, onCancel: () -> Unit) {
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
+            .clip(RoundedCornerShape(16.dp)).background(IllrockColors.Card).padding(start = 16.dp, end = 6.dp, top = 10.dp, bottom = 10.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("${s.trackCount} szám a zenetárban", fontWeight = FontWeight.SemiBold)
+                val line = when {
+                    s.running || s.queued -> s.progressText
+                    s.lastError != null -> "Hiba: ${s.lastError}"
+                    !hasFolders -> "Tűzz ki mappákat, ezekből épül a zenetár."
+                    s.lastScanAt > 0 -> "Frissítve: " + DateUtils.getRelativeTimeSpanString(s.lastScanAt)
+                    else -> "Még nem volt beolvasás."
+                }
+                Text(
+                    line, style = MaterialTheme.typography.bodySmall,
+                    color = if (s.lastError != null && !s.running) MaterialTheme.colorScheme.error else IllrockColors.TextDim,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (s.running || s.queued) {
+                TextButton(onClick = onCancel) { Text("Leállítás") }
+            } else {
+                TextButton(onClick = onRefresh, enabled = hasFolders) {
+                    Icon(Icons.Rounded.Refresh, null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Frissítés")
+                }
+            }
+        }
+        if (s.running || s.queued) {
+            Spacer(Modifier.height(8.dp))
+            val determinate = s.total > 0 && s.phase != ScanProgress.Phase.LISTING
+            if (determinate) {
+                LinearProgressIndicator(
+                    progress = { (s.done.toFloat() / s.total).coerceIn(0f, 1f) },
+                    modifier = Modifier.fillMaxWidth().padding(end = 10.dp), color = IllrockColors.Accent,
+                )
+            } else {
+                LinearProgressIndicator(Modifier.fillMaxWidth().padding(end = 10.dp), color = IllrockColors.Accent)
             }
         }
     }

@@ -64,9 +64,12 @@ import com.illrock.driveplayer.drive.AudioFormats
 import com.illrock.driveplayer.drive.DriveApi
 import com.illrock.driveplayer.drive.DriveFile
 import com.illrock.driveplayer.playback.PlaybackUi
-import com.illrock.driveplayer.ui.components.CoverTile
-import com.illrock.driveplayer.ui.components.FolderTile
-import com.illrock.driveplayer.ui.components.formatSize
+import com.illrock.driveplayer.ui.components.CoverImage
+import com.illrock.driveplayer.ui.components.SortButton
+import com.illrock.driveplayer.ui.components.TrackRow
+import com.illrock.driveplayer.ui.components.toRowData
+import com.illrock.driveplayer.sort.SortSpec
+import androidx.compose.material.icons.rounded.Folder
 import com.illrock.driveplayer.ui.theme.IllrockColors
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -84,6 +87,9 @@ fun BrowserScreen(
     val state by vm.state.collectAsStateWithLifecycle()
     val favorites by vm.favoriteFolders.collectAsStateWithLifecycle()
     val favoriteIds = remember(favorites) { favorites.map { it.id }.toSet() }
+    val known by vm.known.collectAsStateWithLifecycle()
+    val folderCovers by vm.folderCovers.collectAsStateWithLifecycle()
+    val sort by vm.sort.collectAsStateWithLifecycle()
 
     BackHandler { if (!vm.goUp()) onExit() }
     LaunchedEffect(state.toast) { state.toast?.let { showMessage(it); vm.toastShown() } }
@@ -98,7 +104,7 @@ fun BrowserScreen(
         LazyColumn(Modifier.fillMaxSize().statusBarsPadding(), contentPadding = contentPadding) {
             item(key = "header") {
                 Header(state, rootBackLabel, onBack = { if (!vm.goUp()) onExit() }, vm = vm,
-                    isFavorite = state.current.id in favoriteIds)
+                    isFavorite = state.current.id in favoriteIds, sort = sort)
             }
             if (needsConsent) item(key = "consent") { ReconnectBanner(onReconnect) }
             if (state.scanProgress != null) item(key = "scan") { ScanBanner(state.scanProgress!!, vm::cancelScan) }
@@ -110,12 +116,12 @@ fun BrowserScreen(
                 state.folders.isEmpty() && state.tracks.isEmpty() -> item(key = "empty") { EmptyState(state.unsupportedCount) }
                 else -> {
                     itemsIndexed(state.folders, key = { _, f -> "f" + f.id }) { _, folder ->
-                        FolderRow(folder, state.current.name, folder.id in favoriteIds, vm)
+                        FolderRow(folder, state.current.name, folder.id in favoriteIds, folderCovers[folder.id], vm)
                     }
                     itemsIndexed(state.tracks, key = { _, t -> "t" + t.id }) { i, track ->
                         TrackRow(
+                            data = track.toRowData(known[track.id]),
                             number = i + 1,
-                            track = track,
                             isCurrent = track.id == playback.fileId,
                             isPlaying = playback.isPlaying,
                             onClick = { vm.playTrack(track) },
@@ -137,7 +143,10 @@ fun BrowserScreen(
 }
 
 @Composable
-private fun Header(state: BrowserUiState, rootBackLabel: String, onBack: () -> Unit, vm: BrowserViewModel, isFavorite: Boolean) {
+private fun Header(
+    state: BrowserUiState, rootBackLabel: String, onBack: () -> Unit, vm: BrowserViewModel,
+    isFavorite: Boolean, sort: SortSpec,
+) {
     var menu by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 12.dp)) {
         Row(
@@ -172,11 +181,11 @@ private fun Header(state: BrowserUiState, rootBackLabel: String, onBack: () -> U
             IconButton(onClick = { vm.playCurrentFolder(recursive = true) }) {
                 Icon(Icons.Rounded.PlayArrow, "Lejátszás (almappákkal)")
             }
-            TextButton(onClick = { vm.refresh() }) {
-                Icon(Icons.Rounded.Refresh, null, Modifier.size(18.dp), tint = IllrockColors.InkSoft)
-                Spacer(Modifier.width(6.dp))
-                Text("Frissítés", color = IllrockColors.InkSoft)
+            IconButton(onClick = { vm.refresh() }) {
+                Icon(Icons.Rounded.Refresh, "Frissítés", tint = IllrockColors.InkSoft)
             }
+            SortButton(sort, vm::setSort)
+            Text(sort.label, style = MaterialTheme.typography.labelMedium, color = IllrockColors.TextDim)
             Spacer(Modifier.weight(1f))
             Box {
                 IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, "Menü") }
@@ -204,7 +213,7 @@ private fun Header(state: BrowserUiState, rootBackLabel: String, onBack: () -> U
 }
 
 @Composable
-private fun FolderRow(folder: DriveFile, parentName: String, isFavorite: Boolean, vm: BrowserViewModel) {
+private fun FolderRow(folder: DriveFile, parentName: String, isFavorite: Boolean, coverPath: String?, vm: BrowserViewModel) {
     var menu by remember { mutableStateOf(false) }
     Row(
         Modifier.fillMaxWidth()
@@ -212,7 +221,7 @@ private fun FolderRow(folder: DriveFile, parentName: String, isFavorite: Boolean
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        FolderTile(Modifier.size(64.dp))
+        CoverImage(coverPath, Modifier.size(64.dp), placeholder = Icons.Rounded.Folder)
         Spacer(Modifier.width(16.dp))
         Column(Modifier.weight(1f)) {
             Text(folder.name, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -230,58 +239,6 @@ private fun FolderRow(folder: DriveFile, parentName: String, isFavorite: Boolean
                     if (isFavorite) "Eltávolítás a kedvencekből" else "Kitűzés a főoldalra (kedvenc)",
                     if (isFavorite) Icons.Rounded.Star else Icons.Rounded.StarBorder,
                 ) { menu = false; vm.toggleFavorite(folder.id, folder.name) }
-            }
-        }
-    }
-}
-
-@Composable
-private fun TrackRow(
-    number: Int,
-    track: DriveFile,
-    isCurrent: Boolean,
-    isPlaying: Boolean,
-    onClick: () -> Unit,
-    onPlayNext: () -> Unit,
-    onAddToQueue: () -> Unit,
-) {
-    var menu by remember { mutableStateOf(false) }
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 8.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .background(if (isCurrent) IllrockColors.Card else IllrockColors.Background.copy(alpha = 0f))
-            .combinedClickable(onClick = onClick, onLongClick = { menu = true })
-            .padding(horizontal = 8.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(Modifier.width(22.dp), contentAlignment = Alignment.Center) {
-            if (isCurrent) Icon(Icons.Rounded.GraphicEq, null, Modifier.size(16.dp),
-                tint = if (isPlaying) IllrockColors.Accent else IllrockColors.InkSoft)
-            else Text("$number", style = MaterialTheme.typography.labelSmall, color = IllrockColors.TextDim)
-        }
-        Spacer(Modifier.width(6.dp))
-        CoverTile(null, Modifier.size(64.dp))
-        Spacer(Modifier.width(14.dp))
-        Column(Modifier.weight(1f)) {
-            Text(
-                track.name.substringBeforeLast('.'), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.SemiBold,
-            )
-            Text(
-                buildString {
-                    append(AudioFormats.extensionOf(track.name))
-                    track.sizeBytes?.let { append(" | ").append(formatSize(it)) }
-                },
-                style = MaterialTheme.typography.bodySmall, color = IllrockColors.TextDim,
-            )
-        }
-        Box {
-            IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, "Szám menü", tint = IllrockColors.TextDim) }
-            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                MenuItem("Lejátszás következőként", Icons.AutoMirrored.Rounded.PlaylistPlay) { menu = false; onPlayNext() }
-                MenuItem("Várólista végére", Icons.AutoMirrored.Rounded.PlaylistAdd) { menu = false; onAddToQueue() }
             }
         }
     }

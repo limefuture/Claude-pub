@@ -11,6 +11,7 @@ import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
+import com.illrock.driveplayer.data.db.TrackEntity
 import com.illrock.driveplayer.drive.DriveFile
 import com.illrock.driveplayer.util.toUserMessage
 import kotlinx.coroutines.CoroutineScope
@@ -35,6 +36,8 @@ data class PlaybackUi(
     val title: String = "",
     val subtitle: String = "",
     val artwork: ByteArray? = null,
+    /** Cached cover file of library tracks (until the stream's own embedded art arrives). */
+    val artworkPath: String? = null,
     val isPlaying: Boolean = false,
     val isBuffering: Boolean = false,
     val positionMs: Long = 0L,
@@ -59,7 +62,11 @@ data class QueueEntry(
  * UI-side handle to [PlaybackService] through a MediaController. Commands issued before the
  * controller is connected are queued and replayed once it is.
  */
-class PlayerConnection(private val context: Context) {
+class PlayerConnection(
+    private val context: Context,
+    /** Library lookup so files we already scanned play with full tags + cover. */
+    private val known: (String) -> TrackEntity? = { null },
+) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var future: ListenableFuture<MediaController>? = null
     private var controller: MediaController? = null
@@ -116,7 +123,7 @@ class PlayerConnection(private val context: Context) {
     /** Replace the queue with [files] and start playing. [shuffle] = play the list shuffled. */
     fun playFiles(files: List<DriveFile>, startIndex: Int = 0, folderName: String? = null, shuffle: Boolean = false) {
         if (files.isEmpty()) return
-        val items = files.map { it.toMediaItem(folderName) }
+        val items = files.map { it.toMediaItem(folderName, known(it.id)) }
         withController { c ->
             if (shuffle) {
                 c.shuffleModeEnabled = true
@@ -129,20 +136,39 @@ class PlayerConnection(private val context: Context) {
         }
     }
 
+    /** Play library tracks (album, artist, all songs …). */
+    fun playTracks(tracks: List<TrackEntity>, startIndex: Int = 0, shuffle: Boolean = false) {
+        if (tracks.isEmpty()) return
+        val items = tracks.map { it.toMediaItem() }
+        withController { c ->
+            if (shuffle) {
+                c.shuffleModeEnabled = true
+                c.setMediaItems(items, items.indices.random(), C.TIME_UNSET)
+            } else c.setMediaItems(items, startIndex.coerceIn(items.indices), C.TIME_UNSET)
+            c.prepare()
+            c.play()
+        }
+    }
+
+    fun playNextTracks(tracks: List<TrackEntity>) = insertItems(tracks.map { it.toMediaItem() }, next = true)
+    fun addTracksToQueue(tracks: List<TrackEntity>) = insertItems(tracks.map { it.toMediaItem() }, next = false)
+
     fun playNext(files: List<DriveFile>, folderName: String?) = insert(files, folderName, next = true)
     fun addToQueue(files: List<DriveFile>, folderName: String?) = insert(files, folderName, next = false)
 
-    private fun insert(files: List<DriveFile>, folderName: String?, next: Boolean) {
-        if (files.isEmpty()) return
-        val items = files.map { it.toMediaItem(folderName) }
+    private fun insert(files: List<DriveFile>, folderName: String?, next: Boolean) =
+        insertItems(files.map { it.toMediaItem(folderName, known(it.id)) }, next)
+
+    private fun insertItems(items: List<MediaItem>, next: Boolean) {
+        if (items.isEmpty()) return
         withController { c ->
             val wasEmpty = c.mediaItemCount == 0
             if (next && !wasEmpty) c.addMediaItems(c.currentMediaItemIndex + 1, items) else c.addMediaItems(items)
             if (wasEmpty) { c.prepare(); c.play() }
             _messages.tryEmit(
                 when {
-                    next -> if (files.size == 1) "Következőként szól" else "${files.size} szám következik"
-                    else -> "${files.size} szám a várólista végére került"
+                    next -> if (items.size == 1) "Következőként szól" else "${items.size} szám következik"
+                    else -> "${items.size} szám a várólista végére került"
                 }
             )
         }
@@ -227,6 +253,7 @@ class PlayerConnection(private val context: Context) {
                 title = meta.title?.toString() ?: item?.mediaMetadata?.title?.toString().orEmpty(),
                 subtitle = meta.subtitleLine(),
                 artwork = meta.artworkData,
+                artworkPath = meta.artworkUri?.path ?: item?.mediaMetadata?.artworkUri?.path,
                 isPlaying = c.isPlaying,
                 isBuffering = c.playbackState == Player.STATE_BUFFERING,
                 positionMs = c.currentPosition.coerceAtLeast(0),

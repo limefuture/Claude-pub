@@ -81,7 +81,7 @@ fun PlayerScreen(
     onSelectTab: (Tab) -> Unit,
 ) {
     BackHandler(onBack = onClose)
-    val art = rememberArtwork(s.artwork)
+    val art = rememberArtwork(s.artwork, s.artworkPath)
     val tint by animateColorAsState(art?.tint ?: IllrockColors.BackgroundTop, tween(700), label = "tint")
     var scrubFraction by remember { mutableStateOf<Float?>(null) }
     var menuOpen by remember { mutableStateOf(false) }

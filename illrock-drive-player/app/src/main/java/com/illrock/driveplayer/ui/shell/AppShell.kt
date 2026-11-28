@@ -45,6 +45,12 @@ import com.illrock.driveplayer.ui.browser.BrowserViewModel
 import com.illrock.driveplayer.ui.browser.FolderRef
 import com.illrock.driveplayer.ui.library.LibraryEntry
 import com.illrock.driveplayer.ui.library.LibraryHomeScreen
+import com.illrock.driveplayer.ui.library.SongsScreen
+import com.illrock.driveplayer.ui.library.AlbumsScreen
+import com.illrock.driveplayer.ui.library.AlbumDetailScreen
+import com.illrock.driveplayer.ui.library.ArtistsScreen
+import com.illrock.driveplayer.ui.library.ArtistDetailScreen
+import com.illrock.driveplayer.library.ScanStatus
 import com.illrock.driveplayer.ui.player.PlayerScreen
 import com.illrock.driveplayer.ui.queue.QueueScreen
 import com.illrock.driveplayer.ui.theme.IllrockColors
@@ -67,8 +73,12 @@ fun AppShell(
     val queue by player.queue.collectAsStateWithLifecycle()
     val favorites by container.favorites.folders.collectAsStateWithLifecycle()
     var tab by rememberSaveable { mutableStateOf(Tab.Library) }
-    // LibraryEntry name, or "fav:<folderId>" for a pinned folder.
-    var browserRoot by rememberSaveable { mutableStateOf<String?>(null) }
+    // Library navigation stack of route strings:
+    // "home", "browse:MyDrive|Shared|fav:<id>", "songs", "albums", "album:<key>", "artists", "artist:<name>"
+    var stack by rememberSaveable { mutableStateOf(listOf("home")) }
+    fun push(route: String) { stack = stack + route }
+    fun pop() { if (stack.size > 1) stack = stack.dropLast(1) }
+    val scan by container.library.status.collectAsStateWithLifecycle(ScanStatus())
     var playerOpen by rememberSaveable { mutableStateOf(false) }
     var dockHeightPx by remember { mutableIntStateOf(0) }
     val snackbar = remember { SnackbarHostState() }
@@ -87,21 +97,33 @@ fun AppShell(
         Box(Modifier.fillMaxSize()) {
             when (tab) {
                 Tab.Library -> {
-                    val rootKey = browserRoot
-                    val fav = rootKey?.removePrefix("fav:")?.takeIf { rootKey.startsWith("fav:") }
-                        ?.let { id -> favorites.firstOrNull { it.id == id } }
-                    if (rootKey == null || (rootKey.startsWith("fav:") && fav == null)) {
-                        LibraryHomeScreen(
+                    val route = stack.last()
+                    when {
+                        route == "home" -> LibraryHomeScreen(
                             email = email,
                             favorites = favorites,
+                            scan = scan,
+                            onRefreshLibrary = { container.library.refresh() },
+                            onCancelScan = { container.library.cancel() },
                             contentPadding = dockPadding,
-                            onOpen = { browserRoot = it.name },
-                            onOpenFavorite = { browserRoot = "fav:" + it.id },
+                            onOpen = { entry ->
+                                push(
+                                    when (entry) {
+                                        LibraryEntry.MyDrive, LibraryEntry.Shared -> "browse:" + entry.name
+                                        LibraryEntry.Artists -> "artists"
+                                        LibraryEntry.Albums -> "albums"
+                                        LibraryEntry.Songs -> "songs"
+                                        else -> "home"
+                                    }
+                                )
+                            },
+                            onOpenFavorite = { push("browse:fav:" + it.id) },
                             onPlayFavorite = { f, shuffle ->
                                 scope.launch {
                                     showMessage("Számok keresése: ${f.name}…")
                                     try {
-                                        val tracks = container.driveApi.listAudioRecursive(f.id)
+                                        val sort = container.sortPrefs.flow(BrowserViewModel.SORT_KEY).value
+                                        val tracks = container.driveApi.listAudioRecursive(f.id, sort)
                                         if (tracks.isEmpty()) showMessage("Ebben a mappában nincs lejátszható zene.")
                                         else player.playFiles(tracks, 0, f.name, shuffle)
                                     } catch (e: CancellationException) {
@@ -117,25 +139,42 @@ fun AppShell(
                             },
                             onSignOut = onSignOut,
                         )
-                    } else {
-                        val ref = when {
-                            fav != null -> FolderRef(fav.id, fav.name)
-                            rootKey == LibraryEntry.Shared.name -> FolderRef(DriveApi.SHARED_WITH_ME_ID, "Velem megosztott")
-                            else -> FolderRef(DriveApi.ROOT_ID, "Saját meghajtó")
+                        route.startsWith("browse:") -> {
+                            val rootKey = route.removePrefix("browse:")
+                            val fav = if (rootKey.startsWith("fav:")) favorites.firstOrNull { it.id == rootKey.removePrefix("fav:") } else null
+                            val ref = when {
+                                fav != null -> FolderRef(fav.id, fav.name)
+                                rootKey.startsWith("fav:") -> FolderRef(rootKey.removePrefix("fav:"), "Mappa")
+                                rootKey == LibraryEntry.Shared.name -> FolderRef(DriveApi.SHARED_WITH_ME_ID, "Velem megosztott")
+                                else -> FolderRef(DriveApi.ROOT_ID, "Saját meghajtó")
+                            }
+                            val vm: BrowserViewModel = viewModel(key = "browser-$rootKey") {
+                                BrowserViewModel(ref, container.driveApi, player, container.favorites, container.library, container.sortPrefs)
+                            }
+                            BrowserScreen(
+                                vm = vm,
+                                playback = playback,
+                                rootBackLabel = "Zenetár",
+                                contentPadding = dockPadding,
+                                needsConsent = needsConsent,
+                                onReconnect = onReconnect,
+                                onExit = ::pop,
+                                showMessage = showMessage,
+                            )
                         }
-                        val vm: BrowserViewModel = viewModel(key = "browser-$rootKey") {
-                            BrowserViewModel(ref, container.driveApi, player, container.favorites)
-                        }
-                        BrowserScreen(
-                            vm = vm,
-                            playback = playback,
-                            rootBackLabel = "Zenetár",
-                            contentPadding = dockPadding,
-                            needsConsent = needsConsent,
-                            onReconnect = onReconnect,
-                            onExit = { browserRoot = null },
-                            showMessage = showMessage,
+                        route == "songs" -> SongsScreen(container, playback, dockPadding, onBack = ::pop)
+                        route == "albums" -> AlbumsScreen(container, dockPadding, onBack = ::pop, onOpen = { push("album:" + it.albumKey) })
+                        route.startsWith("album:") -> AlbumDetailScreen(
+                            container, route.removePrefix("album:"), playback, dockPadding,
+                            backLabel = if (stack.getOrNull(stack.size - 2)?.startsWith("artist:") == true) "Előadó" else "Albumok",
+                            onBack = ::pop,
                         )
+                        route == "artists" -> ArtistsScreen(container, dockPadding, onBack = ::pop, onOpen = { push("artist:$it") })
+                        route.startsWith("artist:") -> ArtistDetailScreen(
+                            container, route.removePrefix("artist:"), playback, dockPadding,
+                            onBack = ::pop, onOpenAlbum = { push("album:" + it.albumKey) },
+                        )
+                        else -> { stack = listOf("home") }
                     }
                 }
                 Tab.Queue -> QueueScreen(queue, playback, player, dockPadding)

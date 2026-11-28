@@ -9,11 +9,18 @@ data class DriveFile(
     val mimeType: String,
     val size: String? = null,
     val modifiedTime: String? = null,
+    val createdTime: String? = null,
     val parents: List<String>? = null,
-) {
+) : com.illrock.driveplayer.sort.SortableFile {
+    override val sortName: String get() = name
+    override val sortModified: String? get() = modifiedTime
+    override val sortCreated: String? get() = createdTime
+    override val sortSize: Long? get() = sizeBytes
+
     val isFolder: Boolean get() = mimeType == FOLDER_MIME
     val isAudio: Boolean get() = !isFolder && AudioFormats.isSupported(name, mimeType)
     val sizeBytes: Long? get() = size?.toLongOrNull()
+    val isImage: Boolean get() = mimeType.startsWith("image/")
 
     companion object {
         const val FOLDER_MIME = "application/vnd.google-apps.folder"

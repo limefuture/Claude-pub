@@ -60,7 +60,9 @@ class ScreenshotTest {
                 MistBackground {
                     Box(Modifier.fillMaxSize()) {
                         LibraryHomeScreen(
-                            email = "teszt@example.com", favorites = favs, contentPadding = PaddingValues(bottom = 160.dp),
+                            email = "teszt@example.com", favorites = favs,
+                            scan = com.illrock.driveplayer.library.ScanStatus(trackCount = 1234, lastScanAt = 1L),
+                            onRefreshLibrary = {}, onCancelScan = {}, contentPadding = PaddingValues(bottom = 160.dp),
                             onOpen = {}, onOpenFavorite = {}, onPlayFavorite = { _, _ -> }, onRemoveFavorite = {}, onSignOut = {},
                         )
                         BottomDock(sample, Tab.Library, {}, {}, {}, {}, {}, Modifier.align(Alignment.BottomCenter))

@@ -34,9 +34,15 @@ data class DecodedArt(val image: ImageBitmap, val tint: Color?)
 
 /** Decodes embedded cover bytes off the main thread and derives a tint colour with Palette. */
 @Composable
-fun rememberArtwork(bytes: ByteArray?, maxSize: Int = 1024): DecodedArt? {
-    val art by produceState<DecodedArt?>(initialValue = null, bytes) {
-        value = if (bytes == null) null else withContext(Dispatchers.Default) { decode(bytes, maxSize) }
+fun rememberArtwork(bytes: ByteArray?, path: String? = null, maxSize: Int = 1024): DecodedArt? {
+    val art by produceState<DecodedArt?>(initialValue = null, bytes, path) {
+        value = withContext(Dispatchers.Default) {
+            when {
+                bytes != null -> decode(bytes, maxSize)
+                path != null -> runCatching { java.io.File(path).readBytes() }.getOrNull()?.let { decode(it, maxSize) }
+                else -> null
+            }
+        }
     }
     return art
 }
@@ -75,3 +81,28 @@ fun CoverTile(
 
 @Composable
 fun FolderTile(modifier: Modifier = Modifier) = CoverTile(null, modifier, placeholder = Icons.Rounded.Folder)
+
+/** Cover from a cached file path (Coil, memory-cached), with the same placeholder style. */
+@Composable
+fun CoverImage(
+    path: String?,
+    modifier: Modifier = Modifier,
+    corner: Dp = 8.dp,
+    placeholder: ImageVector = Icons.Rounded.MusicNote,
+) {
+    Box(
+        modifier.clip(RoundedCornerShape(corner)).background(Color(0xFFDADADF)),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (path != null) {
+            coil3.compose.AsyncImage(
+                model = java.io.File(path),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else {
+            Icon(placeholder, null, Modifier.fillMaxWidth(0.42f), tint = IllrockColors.TextDim.copy(alpha = 0.6f))
+        }
+    }
+}

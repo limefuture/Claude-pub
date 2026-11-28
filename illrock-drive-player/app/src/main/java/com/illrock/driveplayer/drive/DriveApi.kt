@@ -7,6 +7,8 @@ import kotlinx.serialization.json.Json
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import com.illrock.driveplayer.sort.SortSpec
+import com.illrock.driveplayer.sort.comparatorFor
 import kotlin.coroutines.coroutineContext
 
 /** Thin Google Drive REST v3 client. */
@@ -25,22 +27,57 @@ class DriveApi(private val client: OkHttpClient) {
         return result
     }
 
-    /** Every playable audio file below [folderId], depth-first, in folder/name order. */
+    /**
+     * Every playable audio file below [folderId], depth-first. Within each folder the tracks
+     * (and the subfolders) follow [sort].
+     */
     suspend fun listAudioRecursive(
         folderId: String,
+        sort: SortSpec = SortSpec(),
         onProgress: (foundSoFar: Int) -> Unit = {},
     ): List<DriveFile> {
         val out = mutableListOf<DriveFile>()
+        val cmp = comparatorFor<DriveFile>(sort)
         suspend fun walk(id: String, depth: Int) {
             coroutineContext.ensureActive()
             if (depth > 30) return // guard against shortcut loops
             val children = listChildren(id)
-            children.filter { it.isAudio }.forEach { out += it }
+            children.filter { it.isAudio }.sortedWith(cmp).forEach { out += it }
             onProgress(out.size)
-            children.filter { it.isFolder }.forEach { walk(it.id, depth + 1) }
+            children.filter { it.isFolder }.sortedWith(cmp).forEach { walk(it.id, depth + 1) }
         }
         walk(folderId, 0)
         return out
+    }
+
+    /** Downloads bytes [start, endInclusive] of a file with an HTTP Range request. */
+    suspend fun downloadRange(fileId: String, start: Long, endInclusive: Long): ByteArray = withContext(Dispatchers.IO) {
+        val request = Request.Builder().url(DriveHttp.mediaUrl(fileId))
+            .header("Range", "bytes=$start-$endInclusive")
+            .build()
+        client.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) throw DriveHttpException(response.code, null)
+            val body = response.body
+            if (response.code == 206) return@use body.bytes()
+            // Server ignored Range (200): read only what we asked for.
+            val want = (endInclusive - start + 1).toInt()
+            val src = body.byteStream()
+            if (start > 0) src.skip(start)
+            val buf = ByteArray(want)
+            var n = 0
+            while (n < want) { val r = src.read(buf, n, want - n); if (r < 0) break; n += r }
+            buf.copyOf(n)
+        }
+    }
+
+    /** Whole (small) file, e.g. a folder cover image. */
+    suspend fun download(fileId: String, maxBytes: Long = 15_000_000): ByteArray = withContext(Dispatchers.IO) {
+        client.newCall(Request.Builder().url(DriveHttp.mediaUrl(fileId)).build()).execute().use { response ->
+            if (!response.isSuccessful) throw DriveHttpException(response.code, null)
+            val len = response.body.contentLength()
+            if (len > maxBytes) throw DriveHttpException(413, "too large")
+            response.body.bytes()
+        }
     }
 
     suspend fun getFile(fileId: String): DriveFile = withContext(Dispatchers.IO) {
@@ -84,6 +121,6 @@ class DriveApi(private val client: OkHttpClient) {
         const val ROOT_ID = "root"
         /** Pseudo folder id for "Shared with me". */
         const val SHARED_WITH_ME_ID = "sharedWithMe"
-        private const val FILE_FIELDS = "id, name, mimeType, size, modifiedTime, parents"
+        private const val FILE_FIELDS = "id, name, mimeType, size, modifiedTime, createdTime, parents"
     }
 }
