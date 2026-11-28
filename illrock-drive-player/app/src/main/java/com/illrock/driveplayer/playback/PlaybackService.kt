@@ -3,6 +3,9 @@ package com.illrock.driveplayer.playback
 import android.app.PendingIntent
 import android.content.Intent
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import androidx.media3.common.Timeline
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -37,6 +40,15 @@ class PlaybackService : MediaSessionService() {
     private lateinit var exo: ExoPlayer
     private lateinit var player: ShufflingPlayer
     private val prefs by lazy { getSharedPreferences("playback", MODE_PRIVATE) }
+    private lateinit var queueStore: QueueStore
+    private val handler = Handler(Looper.getMainLooper())
+    private val saveQueueRunnable = Runnable { queueStore.saveQueue(allItems(), player.originalOrder) }
+    private val positionTicker = object : Runnable {
+        override fun run() {
+            savePosition()
+            if (exo.isPlaying) handler.postDelayed(this, 10_000)
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -59,6 +71,8 @@ class PlaybackService : MediaSessionService() {
         exo.repeatMode = prefs.getInt(PREF_REPEAT, Player.REPEAT_MODE_OFF)
         exo.shuffleModeEnabled = prefs.getBoolean(PREF_SHUFFLE, false)
         player = ShufflingPlayer(exo)
+        queueStore = container.queueStore
+        restoreQueue()
         exo.addListener(ServiceListener())
 
         setMediaNotificationProvider(
@@ -90,12 +104,33 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        handler.removeCallbacksAndMessages(null)
+        if (::exo.isInitialized && exo.mediaItemCount > 0) {
+            queueStore.saveQueue(allItems(), player.originalOrder)
+            savePosition()
+        }
         session?.run {
             player.release()
             release()
         }
         session = null
         super.onDestroy()
+    }
+
+    // --- resume after restart -----------------------------------------------------------------
+
+    /** Puts the last queue back (paused, not yet buffering – nothing is downloaded until play). */
+    private fun restoreQueue() {
+        val r = queueStore.load() ?: return
+        exo.setMediaItems(r.items, r.index, r.positionMs)
+        player.originalOrder = if (exo.shuffleModeEnabled) r.originalOrder else null
+    }
+
+    private fun allItems(): List<MediaItem> = (0 until exo.mediaItemCount).map { exo.getMediaItemAt(it) }
+
+    private fun savePosition() {
+        if (exo.mediaItemCount == 0) return
+        queueStore.savePosition(exo.currentMediaItem?.mediaId, exo.currentMediaItemIndex, exo.currentPosition)
     }
 
     // --- notification / lock screen extra buttons -------------------------------------------
@@ -149,6 +184,17 @@ class PlaybackService : MediaSessionService() {
             return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
         }
 
+        /** Headset "play" / system media resumption when nothing is loaded: resume the saved queue. */
+        override fun onPlaybackResumption(
+            mediaSession: MediaSession,
+            controller: MediaSession.ControllerInfo,
+            isForPlayback: Boolean,
+        ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
+            val r = queueStore.load()
+                ?: return Futures.immediateFailedFuture(UnsupportedOperationException("Nincs mentett várólista"))
+            return Futures.immediateFuture(MediaSession.MediaItemsWithStartPosition(r.items, r.index, r.positionMs))
+        }
+
         override fun onAddMediaItems(
             mediaSession: MediaSession,
             controller: MediaSession.ControllerInfo,
@@ -172,7 +218,24 @@ class PlaybackService : MediaSessionService() {
 
         override fun onTracksChanged(tracks: Tracks) = applyEmbeddedTags(tracks)
 
-        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) = dropOldArtwork()
+        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            dropOldArtwork()
+            savePosition()
+        }
+
+        override fun onTimelineChanged(timeline: Timeline, reason: Int) {
+            // Debounced: tag updates and drag-reorders can fire many changes in a row.
+            handler.removeCallbacks(saveQueueRunnable)
+            handler.postDelayed(saveQueueRunnable, 1500)
+        }
+
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            savePosition()
+            handler.removeCallbacks(positionTicker)
+            if (isPlaying) handler.postDelayed(positionTicker, 10_000)
+        }
+
+        override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) = savePosition()
 
         override fun onPlayerError(error: PlaybackException) {
             // A broken/unsupported file shouldn't stop the whole queue: skip it.

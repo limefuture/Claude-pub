@@ -65,8 +65,8 @@ enum class LibraryEntry(val label: String, val icon: ImageVector, val available:
     Artists("Előadók", Icons.Rounded.Person, true),
     Albums("Albumok", Icons.Rounded.Album, true),
     Songs("Dalok", Icons.Rounded.MusicNote, true),
-    Playlists("Lejátszási listák", Icons.AutoMirrored.Rounded.PlaylistPlay, false, "4. fázis"),
-    Favorites("Kedvencek", Icons.Rounded.Favorite, false, "4. fázis"),
+    Playlists("Lejátszási listák", Icons.AutoMirrored.Rounded.PlaylistPlay, true),
+    Favorites("Kedvencek", Icons.Rounded.Favorite, true),
 }
 
 @Composable
@@ -116,14 +116,6 @@ fun LibraryHomeScreen(
                         FavoriteRow(fav, onOpenFavorite, onPlayFavorite, onRemoveFavorite)
                     }
                 }
-            }
-        }
-        item {
-            Column(Modifier.padding(24.dp)) {
-                Text(
-                    "A halványan jelölt nézetek a következő fázisokban kerülnek be.",
-                    style = MaterialTheme.typography.bodySmall, color = IllrockColors.TextDim,
-                )
             }
         }
     }

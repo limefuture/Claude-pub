@@ -21,6 +21,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.GraphicEq
@@ -72,6 +73,7 @@ fun QueueScreen(
     playback: PlaybackUi,
     player: PlayerConnection,
     contentPadding: PaddingValues,
+    onSaveAsPlaylist: () -> Unit = {},
 ) {
     // Local copy so drag-reordering is instant; committed to the player on drop.
     val items = remember(queue) { queue.toMutableStateList() }
@@ -105,7 +107,20 @@ fun QueueScreen(
                     tint = if (playback.repeatMode != Player.REPEAT_MODE_OFF) IllrockColors.Accent else IllrockColors.InkSoft.copy(alpha = 0.55f),
                 )
             }
-            if (queue.isNotEmpty()) TextButton(onClick = player::clearQueue) { Text("Törlés") }
+            if (queue.isNotEmpty()) {
+                var menu by remember { mutableStateOf(false) }
+                Box {
+                    IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, "Menü") }
+                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        DropdownMenuItem(text = { Text("Mentés lejátszási listaként…") },
+                            leadingIcon = { Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, null) },
+                            onClick = { menu = false; onSaveAsPlaylist() })
+                        DropdownMenuItem(text = { Text("Várólista törlése") },
+                            leadingIcon = { Icon(Icons.Rounded.Delete, null) },
+                            onClick = { menu = false; player.clearQueue() })
+                    }
+                }
+            }
         }
         if (queue.isEmpty()) {
             Box(Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {

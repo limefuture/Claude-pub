@@ -15,8 +15,8 @@ android {
         applicationId = "com.illrock.driveplayer"
         minSdk = 26
         targetSdk = 36
-        versionCode = 4
-        versionName = "0.3.0"
+        versionCode = 5
+        versionName = "0.4.0"
 
         // Web OAuth client ID (not a secret) used by Credential Manager sign-in.
         buildConfigField(
@@ -57,7 +57,7 @@ android {
 
     // Screenshot tests (Robolectric) are opt-in: ./gradlew testDebugUnitTest -Pscreenshots
     if (withScreenshots) {
-        sourceSets.getByName("test").java.srcDir("src/screenshotTest/java")
+        sourceSets.getByName("test").java.directories.add("src/screenshotTest/java")
     }
 
     buildFeatures {
@@ -116,4 +116,8 @@ dependencies {
         testImplementation(libs.androidx.compose.ui.test.junit4)
     }
     debugImplementation(libs.androidx.compose.ui.test.manifest)
+}
+
+ksp {
+    arg("room.schemaLocation", "$projectDir/schemas")
 }

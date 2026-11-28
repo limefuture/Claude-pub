@@ -80,6 +80,25 @@ class DriveApi(private val client: OkHttpClient) {
         }
     }
 
+    /** Drive-wide name search: folders and audio files whose name contains [text]. */
+    suspend fun search(text: String): List<DriveFile> = withContext(Dispatchers.IO) {
+        val safe = text.replace("\\", "\\\\").replace("'", "\\'")
+        val url = "${DriveHttp.API_BASE}/files".toHttpUrl().newBuilder()
+            .addQueryParameter(
+                "q",
+                "name contains '$safe' and trashed = false and " +
+                    "(mimeType = '${DriveFile.FOLDER_MIME}' or mimeType contains 'audio/' or mimeType = 'application/ogg' " +
+                    "or mimeType = 'application/octet-stream')",
+            )
+            .addQueryParameter("fields", "files($FILE_FIELDS)")
+            .addQueryParameter("pageSize", "200")
+            .addQueryParameter("supportsAllDrives", "true")
+            .addQueryParameter("includeItemsFromAllDrives", "true")
+            .build()
+        execute(Request.Builder().url(url).build()) { json.decodeFromString<DriveFileList>(it) }.files
+            .filter { it.isFolder || it.isAudio }
+    }
+
     suspend fun getFile(fileId: String): DriveFile = withContext(Dispatchers.IO) {
         val url = "${DriveHttp.API_BASE}/files/$fileId".toHttpUrl().newBuilder()
             .addQueryParameter("fields", FILE_FIELDS)

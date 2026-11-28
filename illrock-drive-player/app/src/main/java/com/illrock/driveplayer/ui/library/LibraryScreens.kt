@@ -65,7 +65,7 @@ import com.illrock.driveplayer.ui.theme.IllrockColors
 // Shared header
 
 @Composable
-private fun ScreenHeader(
+internal fun ScreenHeader(
     backLabel: String,
     onBack: () -> Unit,
     title: String,
@@ -74,7 +74,7 @@ private fun ScreenHeader(
     onPlay: (() -> Unit)? = null,
     onShuffle: (() -> Unit)? = null,
     horizontalPadding: androidx.compose.ui.unit.Dp = 16.dp,
-    trailing: @Composable () -> Unit = {},
+    trailing: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {},
 ) {
     Column(Modifier.fillMaxWidth().padding(horizontal = horizontalPadding).padding(top = 12.dp)) {
         Row(
@@ -108,7 +108,7 @@ private fun statsOf(tracks: List<TrackEntity>): String {
 }
 
 @Composable
-private fun EmptyLibrary(text: String) {
+internal fun EmptyLibrary(text: String) {
     Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
         Text(text, color = IllrockColors.TextDim, textAlign = TextAlign.Center)
     }

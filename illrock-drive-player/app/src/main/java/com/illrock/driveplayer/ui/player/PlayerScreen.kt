@@ -27,6 +27,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
+import com.illrock.driveplayer.ui.components.LocalTrackActions
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Pause
@@ -115,6 +119,17 @@ fun PlayerScreen(
                             )
                         }
                     }
+                    val actions = LocalTrackActions.current
+                    val isFav = actions != null && s.fileId != null && s.fileId in actions.favoriteIds
+                    if (actions != null) {
+                        IconButton(onClick = { player.currentRef()?.let(actions.toggleFavorite) }) {
+                            Icon(
+                                if (isFav) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                                if (isFav) "Eltávolítás a kedvencekből" else "Kedvencekhez",
+                                tint = if (isFav) IllrockColors.Accent else IllrockColors.InkSoft,
+                            )
+                        }
+                    }
                     Box {
                         Box(
                             Modifier.size(36.dp).clip(CircleShape).border(1.dp, IllrockColors.Line, CircleShape)
@@ -127,6 +142,13 @@ fun PlayerScreen(
                                 leadingIcon = { Icon(Icons.AutoMirrored.Rounded.QueueMusic, null) },
                                 onClick = { menuOpen = false; onSelectTab(Tab.Queue) },
                             )
+                            actions?.let { a ->
+                                DropdownMenuItem(
+                                    text = { Text("Hozzáadás listához…") },
+                                    leadingIcon = { Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, null) },
+                                    onClick = { menuOpen = false; player.currentRef()?.let { a.addToPlaylist(listOf(it)) } },
+                                )
+                            }
                             DropdownMenuItem(text = { Text("Várólista törlése") }, onClick = {
                                 menuOpen = false; player.clearQueue(); onClose()
                             })

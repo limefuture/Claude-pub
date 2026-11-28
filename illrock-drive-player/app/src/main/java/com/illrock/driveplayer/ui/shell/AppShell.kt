@@ -57,6 +57,15 @@ import com.illrock.driveplayer.ui.theme.IllrockColors
 import com.illrock.driveplayer.ui.theme.MistBackground
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import androidx.compose.runtime.CompositionLocalProvider
+import com.illrock.driveplayer.data.TrackRef
+import com.illrock.driveplayer.ui.components.LocalTrackActions
+import com.illrock.driveplayer.ui.components.TrackActions
+import com.illrock.driveplayer.ui.playlists.AddToPlaylistDialog
+import com.illrock.driveplayer.ui.playlists.FavoritesScreen
+import com.illrock.driveplayer.ui.playlists.PlaylistDetailScreen
+import com.illrock.driveplayer.ui.playlists.PlaylistsScreen
+import com.illrock.driveplayer.ui.search.SearchScreen
 import com.illrock.driveplayer.util.toUserMessage
 
 @Composable
@@ -79,6 +88,9 @@ fun AppShell(
     fun push(route: String) { stack = stack + route }
     fun pop() { if (stack.size > 1) stack = stack.dropLast(1) }
     val scan by container.library.status.collectAsStateWithLifecycle(ScanStatus())
+    val favoriteTrackIds by container.playlists.favoriteIds.collectAsStateWithLifecycle()
+    val playlists by container.playlists.playlists.collectAsStateWithLifecycle(emptyList())
+    var addToPlaylist by remember { mutableStateOf<List<TrackRef>?>(null) }
     var playerOpen by rememberSaveable { mutableStateOf(false) }
     var dockHeightPx by remember { mutableIntStateOf(0) }
     val snackbar = remember { SnackbarHostState() }
@@ -93,6 +105,26 @@ fun AppShell(
 
     BackHandler(enabled = tab != Tab.Library) { tab = Tab.Library }
 
+    val trackActions = remember(favoriteTrackIds) {
+        TrackActions(
+            favoriteIds = favoriteTrackIds,
+            toggleFavorite = { r ->
+                val fav = container.playlists.toggleFavorite(r)
+                showMessage(if (fav) "Hozzáadva a kedvencekhez" else "Eltávolítva a kedvencek közül")
+            },
+            addToPlaylist = { refs -> if (refs.isNotEmpty()) addToPlaylist = refs },
+        )
+    }
+    fun addRefsTo(playlistId: Long, name: String, refs: List<TrackRef>) {
+        scope.launch {
+            val (added, skipped) = container.playlists.add(playlistId, refs)
+            showMessage(
+                "$added szám hozzáadva: $name" + if (skipped > 0) " ($skipped már szerepelt)" else ""
+            )
+        }
+    }
+
+    CompositionLocalProvider(LocalTrackActions provides trackActions) {
     MistBackground {
         Box(Modifier.fillMaxSize()) {
             when (tab) {
@@ -113,7 +145,8 @@ fun AppShell(
                                         LibraryEntry.Artists -> "artists"
                                         LibraryEntry.Albums -> "albums"
                                         LibraryEntry.Songs -> "songs"
-                                        else -> "home"
+                                        LibraryEntry.Playlists -> "playlists"
+                                        LibraryEntry.Favorites -> "favorites"
                                     }
                                 )
                             },
@@ -143,6 +176,9 @@ fun AppShell(
                             val rootKey = route.removePrefix("browse:")
                             val fav = if (rootKey.startsWith("fav:")) favorites.firstOrNull { it.id == rootKey.removePrefix("fav:") } else null
                             val ref = when {
+                                rootKey.startsWith("dir:") -> rootKey.removePrefix("dir:").let {
+                                    FolderRef(it.substringBefore('|'), it.substringAfter('|', "Mappa"))
+                                }
                                 fav != null -> FolderRef(fav.id, fav.name)
                                 rootKey.startsWith("fav:") -> FolderRef(rootKey.removePrefix("fav:"), "Mappa")
                                 rootKey == LibraryEntry.Shared.name -> FolderRef(DriveApi.SHARED_WITH_ME_ID, "Velem megosztott")
@@ -163,6 +199,11 @@ fun AppShell(
                             )
                         }
                         route == "songs" -> SongsScreen(container, playback, dockPadding, onBack = ::pop)
+                        route == "playlists" -> PlaylistsScreen(container, dockPadding, onBack = ::pop, onOpen = { push("playlist:$it") })
+                        route.startsWith("playlist:") -> PlaylistDetailScreen(
+                            container, route.removePrefix("playlist:").toLongOrNull() ?: -1L, playback, dockPadding, onBack = ::pop,
+                        )
+                        route == "favorites" -> FavoritesScreen(container, playback, dockPadding, onBack = ::pop)
                         route == "albums" -> AlbumsScreen(container, dockPadding, onBack = ::pop, onOpen = { push("album:" + it.albumKey) })
                         route.startsWith("album:") -> AlbumDetailScreen(
                             container, route.removePrefix("album:"), playback, dockPadding,
@@ -177,9 +218,15 @@ fun AppShell(
                         else -> { stack = listOf("home") }
                     }
                 }
-                Tab.Queue -> QueueScreen(queue, playback, player, dockPadding)
+                Tab.Queue -> QueueScreen(queue, playback, player, dockPadding,
+                    onSaveAsPlaylist = { trackActions.addToPlaylist(player.queueRefs()) })
                 Tab.Sound -> ComingSoon(Icons.Rounded.Equalizer, "Hangzás", "Equalizer, basszus, térhatás és hangerő-normalizálás – az 5. fázisban érkezik.")
-                Tab.Search -> ComingSoon(Icons.Rounded.Search, "Keresés", "A teljes zenetárban való keresés a 4. fázisban érkezik.")
+                Tab.Search -> SearchScreen(
+                    container, playback, dockPadding,
+                    onOpenArtist = { tab = Tab.Library; push("artist:$it") },
+                    onOpenAlbum = { tab = Tab.Library; push("album:$it") },
+                    onOpenFolder = { f -> tab = Tab.Library; push("browse:dir:${f.id}|${f.name}") },
+                )
             }
 
             Column(Modifier.align(Alignment.BottomCenter)) {
@@ -209,6 +256,20 @@ fun AppShell(
                 )
             }
         }
+    }
+    }
+
+    addToPlaylist?.let { refs ->
+        AddToPlaylistDialog(
+            count = refs.size,
+            playlists = playlists,
+            onPick = { p -> addToPlaylist = null; addRefsTo(p.id, p.name, refs) },
+            onCreate = { name ->
+                addToPlaylist = null
+                scope.launch { addRefsTo(container.playlists.create(name), name.trim(), refs) }
+            },
+            onDismiss = { addToPlaylist = null },
+        )
     }
 }
 

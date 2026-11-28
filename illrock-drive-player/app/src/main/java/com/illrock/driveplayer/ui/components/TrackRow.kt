@@ -15,6 +15,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -46,7 +49,12 @@ data class TrackRowData(
     val ext: String,
     val sizeBytes: Long?,
     val coverPath: String?,
+    /** For favorite / add-to-playlist actions. */
+    val ref: com.illrock.driveplayer.data.TrackRef? = null,
 )
+
+/** Extra, screen-specific entry for a track's ⋮ menu (e.g. "remove from playlist"). */
+data class MenuAction(val label: String, val icon: androidx.compose.ui.graphics.vector.ImageVector, val onClick: () -> Unit)
 
 /** Track row in the reference style: number, cover, title, "artist - album", "3:42 | mp3". */
 @Composable
@@ -59,8 +67,12 @@ fun TrackRow(
     onPlayNext: () -> Unit,
     onAddToQueue: () -> Unit,
     showCover: Boolean = true,
+    extraActions: List<MenuAction> = emptyList(),
+    trailing: @Composable () -> Unit = {},
 ) {
     var menu by remember { mutableStateOf(false) }
+    val actions = LocalTrackActions.current
+    val isFavorite = actions != null && data.fileId in actions.favoriteIds
     Row(
         Modifier
             .fillMaxWidth()
@@ -82,8 +94,11 @@ fun TrackRow(
             Spacer(Modifier.width(14.dp))
         }
         Column(Modifier.weight(1f)) {
-            Text(data.title, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.SemiBold)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(data.title, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.SemiBold, modifier = Modifier.weight(1f, fill = false))
+                if (isFavorite) Icon(Icons.Rounded.Favorite, "Kedvenc", Modifier.padding(start = 4.dp).size(13.dp), tint = IllrockColors.Accent)
+            }
             if (!data.subtitle.isNullOrBlank()) {
                 Text(data.subtitle, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.bodyMedium, color = IllrockColors.InkSoft)
@@ -104,10 +119,24 @@ fun TrackRow(
                     leadingIcon = { Icon(Icons.AutoMirrored.Rounded.PlaylistPlay, null) },
                     onClick = { menu = false; onPlayNext() })
                 DropdownMenuItem(text = { Text("Várólista végére") },
-                    leadingIcon = { Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, null) },
+                    leadingIcon = { Icon(Icons.AutoMirrored.Rounded.QueueMusic, null) },
                     onClick = { menu = false; onAddToQueue() })
+                if (actions != null && data.ref != null) {
+                    DropdownMenuItem(text = { Text("Hozzáadás listához…") },
+                        leadingIcon = { Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, null) },
+                        onClick = { menu = false; actions.addToPlaylist(listOf(data.ref)) })
+                    DropdownMenuItem(
+                        text = { Text(if (isFavorite) "Eltávolítás a kedvencekből" else "Kedvencekhez") },
+                        leadingIcon = { Icon(if (isFavorite) Icons.Rounded.FavoriteBorder else Icons.Rounded.Favorite, null) },
+                        onClick = { menu = false; actions.toggleFavorite(data.ref) })
+                }
+                extraActions.forEach { a ->
+                    DropdownMenuItem(text = { Text(a.label) }, leadingIcon = { Icon(a.icon, null) },
+                        onClick = { menu = false; a.onClick() })
+                }
             }
         }
+        trailing()
     }
 }
 
@@ -115,10 +144,19 @@ fun com.illrock.driveplayer.data.db.TrackEntity.toRowData() = TrackRowData(
     key = fileId, fileId = fileId, title = title,
     subtitle = listOf(artist, album).filter { it.isNotBlank() }.distinct().joinToString(" - "),
     durationMs = durationMs, ext = extension, sizeBytes = size, coverPath = coverPath,
+    ref = com.illrock.driveplayer.data.TrackRef(fileId, name, mimeType, size, folderName, modifiedTime, createdTime),
 )
 
-fun com.illrock.driveplayer.drive.DriveFile.toRowData(known: com.illrock.driveplayer.data.db.TrackEntity?) =
+fun com.illrock.driveplayer.drive.DriveFile.toRowData(known: com.illrock.driveplayer.data.db.TrackEntity?, folderName: String? = null) =
     known?.toRowData() ?: TrackRowData(
         key = id, fileId = id, title = name.substringBeforeLast('.'), subtitle = null, durationMs = null,
         ext = com.illrock.driveplayer.drive.AudioFormats.extensionOf(name), sizeBytes = sizeBytes, coverPath = null,
+        ref = com.illrock.driveplayer.data.TrackRef(id, name, mimeType, sizeBytes, folderName, modifiedTime, createdTime),
     )
+
+/** Playlist/favorite entry: library tags when known, else the stored file info. */
+fun com.illrock.driveplayer.data.TrackRef.toRowData(known: com.illrock.driveplayer.data.db.TrackEntity?, key: String = fileId) =
+    (known?.toRowData() ?: TrackRowData(
+        key = key, fileId = fileId, title = name.substringBeforeLast('.'), subtitle = folderName, durationMs = null,
+        ext = com.illrock.driveplayer.drive.AudioFormats.extensionOf(name), sizeBytes = size, coverPath = null,
+    )).copy(key = key, ref = this)

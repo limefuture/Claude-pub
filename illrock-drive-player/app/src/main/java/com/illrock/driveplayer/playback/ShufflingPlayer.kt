@@ -16,8 +16,8 @@ import androidx.media3.exoplayer.source.ShuffleOrder
  */
 @OptIn(UnstableApi::class)
 class ShufflingPlayer(private val exo: ExoPlayer) : ForwardingPlayer(exo) {
-    /** mediaIds in the original (unshuffled) order, while shuffled. */
-    private var originalOrder: List<String>? = null
+    /** mediaIds in the original (unshuffled) order, while shuffled. Persisted with the queue. */
+    var originalOrder: List<String>? = null
 
     init {
         exo.setShuffleOrder(ShuffleOrder.UnshuffledShuffleOrder(exo.mediaItemCount))

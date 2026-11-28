@@ -23,6 +23,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import com.illrock.driveplayer.ui.components.LocalTrackActions
 import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.GraphicEq
@@ -120,7 +122,7 @@ fun BrowserScreen(
                     }
                     itemsIndexed(state.tracks, key = { _, t -> "t" + t.id }) { i, track ->
                         TrackRow(
-                            data = track.toRowData(known[track.id]),
+                            data = track.toRowData(known[track.id], state.current.name),
                             number = i + 1,
                             isCurrent = track.id == playback.fileId,
                             isPlaying = playback.isPlaying,
@@ -199,6 +201,11 @@ private fun Header(
                     DropdownMenuItem(text = { Text("Mappa a várólista végére") }, onClick = {
                         menu = false; vm.queueFolder(state.current.id, state.current.name, next = false)
                     })
+                    LocalTrackActions.current?.let { a ->
+                        DropdownMenuItem(text = { Text("Mappa hozzáadása listához…") }, onClick = {
+                            menu = false; vm.collectForPlaylist(state.current.id, state.current.name, a.addToPlaylist)
+                        })
+                    }
                     if (state.current.id != DriveApi.ROOT_ID && state.current.id != DriveApi.SHARED_WITH_ME_ID) {
                         DropdownMenuItem(
                             text = { Text(if (isFavorite) "Eltávolítás a kedvencekből" else "Kitűzés a főoldalra (kedvenc)") },
@@ -234,7 +241,12 @@ private fun FolderRow(folder: DriveFile, parentName: String, isFavorite: Boolean
                 MenuItem("Lejátszás", Icons.Rounded.PlayArrow) { menu = false; vm.playFolder(folder.id, folder.name) }
                 MenuItem("Keverve lejátszás", Icons.Rounded.Shuffle) { menu = false; vm.playFolder(folder.id, folder.name, shuffle = true) }
                 MenuItem("Lejátszás következőként", Icons.AutoMirrored.Rounded.PlaylistPlay) { menu = false; vm.queueFolder(folder.id, folder.name, next = true) }
-                MenuItem("Várólista végére", Icons.AutoMirrored.Rounded.PlaylistAdd) { menu = false; vm.queueFolder(folder.id, folder.name, next = false) }
+                MenuItem("Várólista végére", Icons.AutoMirrored.Rounded.QueueMusic) { menu = false; vm.queueFolder(folder.id, folder.name, next = false) }
+                LocalTrackActions.current?.let { a ->
+                    MenuItem("Hozzáadás listához…", Icons.AutoMirrored.Rounded.PlaylistAdd) {
+                        menu = false; vm.collectForPlaylist(folder.id, folder.name, a.addToPlaylist)
+                    }
+                }
                 MenuItem(
                     if (isFavorite) "Eltávolítás a kedvencekből" else "Kitűzés a főoldalra (kedvenc)",
                     if (isFavorite) Icons.Rounded.Star else Icons.Rounded.StarBorder,

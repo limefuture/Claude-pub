@@ -3,6 +3,8 @@ package com.illrock.driveplayer
 import android.app.Application
 import com.illrock.driveplayer.auth.AuthManager
 import com.illrock.driveplayer.data.FavoriteFolderStore
+import com.illrock.driveplayer.data.PlaylistRepository
+import com.illrock.driveplayer.playback.QueueStore
 import com.illrock.driveplayer.data.db.AppDatabase
 import com.illrock.driveplayer.library.CoverStore
 import com.illrock.driveplayer.library.LibraryRepository
@@ -24,6 +26,8 @@ class AppContainer(app: Application) {
     val scanner = LibraryScanner(driveApi, database.library(), TagReader(driveApi), covers)
     val library = LibraryRepository(app, database.library(), favorites)
     val sortPrefs = SortPrefs(app)
+    val playlists = PlaylistRepository(database.playlists())
+    val queueStore = QueueStore(app)
     val player = PlayerConnection(app) { fileId -> library.tracksById.value[fileId] }
 }
 

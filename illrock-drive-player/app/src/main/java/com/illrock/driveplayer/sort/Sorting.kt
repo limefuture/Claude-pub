@@ -10,8 +10,10 @@ enum class SortField(val label: String) {
     MODIFIED("Módosítás dátuma"),
     CREATED("Létrehozás dátuma"),
     SIZE("Méret"),
-    /** Only meaningful for playlists (phase 4). */
+    /** Playlists and favorites: when the item was added. */
     DATE_ADDED("Hozzáadás dátuma"),
+    /** Playlists: the user's own (drag & drop) order. */
+    CUSTOM("Egyéni sorrend"),
 }
 
 data class SortSpec(val field: SortField = SortField.NAME, val ascending: Boolean = true) {
@@ -24,6 +26,8 @@ interface SortableFile {
     val sortModified: String?
     val sortCreated: String?
     val sortSize: Long?
+    /** Epoch millis when added to a playlist/favorites; null elsewhere. */
+    val sortAdded: Long? get() = null
 }
 
 /** "Track 2" < "Track 10", case-insensitive, accents treated like base letters. */
@@ -61,11 +65,18 @@ fun <T : SortableFile> comparatorFor(spec: SortSpec): Comparator<T> {
         }
     }
     return when (spec.field) {
-        SortField.NAME, SortField.DATE_ADDED -> if (spec.ascending) byName else byName.reversed()
+        SortField.NAME, SortField.CUSTOM -> if (spec.ascending) byName else byName.reversed()
+        SortField.DATE_ADDED -> by<Long> { it.sortAdded }.then(byName)
         SortField.MODIFIED -> by<String> { it.sortModified }.then(byName)
         SortField.CREATED -> by<String> { it.sortCreated }.then(byName)
         SortField.SIZE -> by<Long> { it.sortSize }.then(byName)
     }
+}
+
+/** Sorts a list; CUSTOM keeps the stored order (reversed for descending). */
+fun <T : SortableFile> List<T>.sortedBySpec(spec: SortSpec): List<T> = when (spec.field) {
+    SortField.CUSTOM -> if (spec.ascending) this else reversed()
+    else -> sortedWith(comparatorFor(spec))
 }
 
 /** Remembers the chosen sort per screen ("browser", "songs", …). */
@@ -74,6 +85,11 @@ class SortPrefs(context: Context) {
     private val flows = mutableMapOf<String, MutableStateFlow<SortSpec>>()
 
     fun flow(key: String): StateFlow<SortSpec> = state(key).asStateFlow()
+
+    fun flow(key: String, default: SortSpec): StateFlow<SortSpec> {
+        if (!prefs.contains("$key.field")) flows.getOrPut(key) { MutableStateFlow(default) }
+        return state(key).asStateFlow()
+    }
 
     fun set(key: String, spec: SortSpec) {
         prefs.edit().putString("$key.field", spec.field.name).putBoolean("$key.asc", spec.ascending).apply()

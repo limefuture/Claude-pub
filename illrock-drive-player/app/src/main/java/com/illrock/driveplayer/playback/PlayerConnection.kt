@@ -12,6 +12,9 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
 import com.illrock.driveplayer.data.db.TrackEntity
+import com.illrock.driveplayer.data.TrackRef
+import com.illrock.driveplayer.data.toDriveFile
+import com.illrock.driveplayer.data.toRef
 import com.illrock.driveplayer.drive.DriveFile
 import com.illrock.driveplayer.util.toUserMessage
 import kotlinx.coroutines.CoroutineScope
@@ -149,6 +152,46 @@ class PlayerConnection(
             c.play()
         }
     }
+
+    /** Playlist / favorites / search items: library tags when known, else the file name. */
+    private fun refItem(r: TrackRef): MediaItem = known(r.fileId)?.toMediaItem() ?: r.toDriveFile().toMediaItem(r.folderName)
+
+    fun playRefs(refs: List<TrackRef>, startIndex: Int = 0, shuffle: Boolean = false) {
+        if (refs.isEmpty()) return
+        val items = refs.map(::refItem)
+        withController { c ->
+            if (shuffle) {
+                c.shuffleModeEnabled = true
+                c.setMediaItems(items, items.indices.random(), C.TIME_UNSET)
+            } else c.setMediaItems(items, startIndex.coerceIn(items.indices), C.TIME_UNSET)
+            c.prepare()
+            c.play()
+        }
+    }
+
+    fun playNextRefs(refs: List<TrackRef>) = insertItems(refs.map(::refItem), next = true)
+    fun addRefsToQueue(refs: List<TrackRef>) = insertItems(refs.map(::refItem), next = false)
+
+    /** Current queue as references (for "save queue as playlist"). */
+    fun queueRefs(): List<TrackRef> {
+        val c = controller ?: return emptyList()
+        return (0 until c.mediaItemCount).map { i ->
+            val item = c.getMediaItemAt(i)
+            val e = item.mediaMetadata.extras
+            val fileId = item.fileId
+            known(fileId)?.toRef() ?: TrackRef(
+                fileId = fileId,
+                name = (item.mediaMetadata.title?.toString() ?: fileId) + (e?.getString(MediaKeys.EXT)?.let { ".$it" } ?: ""),
+                mimeType = "audio/*",
+                size = e?.getLong(MediaKeys.SIZE)?.takeIf { it > 0 },
+                folderName = e?.getString(MediaKeys.FOLDER),
+                modifiedTime = null, createdTime = null,
+            )
+        }
+    }
+
+    /** The playing track as a reference (for favorite / add-to-playlist on the player screen). */
+    fun currentRef(): TrackRef? = controller?.let { c -> queueRefs().getOrNull(c.currentMediaItemIndex) }
 
     fun playNextTracks(tracks: List<TrackEntity>) = insertItems(tracks.map { it.toMediaItem() }, next = true)
     fun addTracksToQueue(tracks: List<TrackEntity>) = insertItems(tracks.map { it.toMediaItem() }, next = false)

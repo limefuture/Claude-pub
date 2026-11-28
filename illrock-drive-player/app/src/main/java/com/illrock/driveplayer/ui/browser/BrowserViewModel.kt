@@ -3,6 +3,8 @@ package com.illrock.driveplayer.ui.browser
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.illrock.driveplayer.data.FavoriteFolder
+import com.illrock.driveplayer.data.TrackRef
+import com.illrock.driveplayer.data.toRef
 import com.illrock.driveplayer.data.FavoriteFolderStore
 import com.illrock.driveplayer.drive.AudioFormats
 import com.illrock.driveplayer.drive.DriveApi
@@ -161,6 +163,13 @@ class BrowserViewModel(
     fun queueFolder(folderId: String, name: String, next: Boolean) =
         collectFolder(folderId, recursive = true) { tracks ->
             if (next) player.playNext(tracks, name) else player.addToQueue(tracks, name)
+            null
+        }
+
+    /** Collects a folder's tracks (with subfolders, current sort) for "add to playlist". */
+    fun collectForPlaylist(folderId: String, name: String, onReady: (List<TrackRef>) -> Unit) =
+        collectFolder(folderId, recursive = true) { tracks ->
+            onReady(tracks.map { it.toRef(name) })
             null
         }
 
