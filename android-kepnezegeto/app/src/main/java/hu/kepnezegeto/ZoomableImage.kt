@@ -8,7 +8,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -50,6 +50,8 @@ import coil.compose.rememberAsyncImagePainter
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import java.io.File
+import kotlin.math.abs
+import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.min
 
@@ -77,6 +79,9 @@ class ZoomState {
     val maxScale: Float get() = max(deepScale * 2f, 10f)
 
     val isZoomed: Boolean get() = scale > 1.01f
+
+    /** Dupla koppintás után lenyomva tartott ujjal nagyítás folyik (ilyenkor nincs húzás). */
+    var quickZooming = false
 
     fun update(contentW: Float, contentH: Float, containerW: Float, containerH: Float) {
         this.contentW = contentW
@@ -175,13 +180,55 @@ fun ZoomableImage(
             .clipToBounds()
             .onSizeChanged { container = it }
             .pointerInput(zoom) {
-                detectTapGestures(
-                    onTap = { currentOnTap() },
-                    onDoubleTap = { pos ->
-                        val center = Offset(size.width / 2f, size.height / 2f)
-                        scope.launch { zoom.onDoubleTap(pos - center) }
-                    },
-                )
+                // Koppintás, dupla koppintás, valamint "koppints, majd a második
+                // koppintásnál tartsd lenyomva és húzd": lefelé húzva nagyít,
+                // felfelé kicsinyít, a második koppintás helye körül.
+                val zoomDragPx = 120.dp.toPx()
+                awaitEachGesture {
+                    awaitFirstDown()
+                    val firstUp = waitForUpOrCancellation() ?: return@awaitEachGesture
+                    val secondDown = withTimeoutOrNull(viewConfiguration.doubleTapTimeoutMillis) {
+                        awaitFirstDown()
+                    }
+                    if (secondDown == null) {
+                        currentOnTap()
+                        return@awaitEachGesture
+                    }
+                    if ((secondDown.position - firstUp.position).getDistance() > viewConfiguration.touchSlop * 4) {
+                        // Túl messze volt a második koppintás: két külön koppintás.
+                        currentOnTap()
+                        return@awaitEachGesture
+                    }
+                    val center = Offset(size.width / 2f, size.height / 2f)
+                    val anchor = secondDown.position - center
+                    zoom.quickZooming = true
+                    try {
+                        var dragging = false
+                        var lastY = secondDown.position.y
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == secondDown.id } ?: break
+                            if (event.changes.count { it.pressed } > 1) break // csípés veszi át
+                            if (!change.pressed) {
+                                if (!dragging) scope.launch { zoom.onDoubleTap(anchor) }
+                                break
+                            }
+                            val totalDy = change.position.y - secondDown.position.y
+                            if (!dragging && abs(totalDy) > viewConfiguration.touchSlop) {
+                                dragging = true
+                                lastY = change.position.y
+                            }
+                            if (dragging) {
+                                val dy = change.position.y - lastY
+                                lastY = change.position.y
+                                zoom.onGesture(anchor, Offset.Zero, exp(dy / zoomDragPx))
+                                change.consume()
+                            }
+                        }
+                    } finally {
+                        zoom.quickZooming = false
+                    }
+                }
             }
             .pointerInput(zoom) {
                 awaitEachGesture {
@@ -190,7 +237,7 @@ fun ZoomableImage(
                         val event = awaitPointerEvent()
                         val pressed = event.changes.count { it.pressed }
                         // Egy ujjal, nagyítás nélkül a lapozásé a mozdulat.
-                        if (pressed >= 2 || zoom.isZoomed) {
+                        if (!zoom.quickZooming && (pressed >= 2 || zoom.isZoomed)) {
                             val zoomChange = event.calculateZoom()
                             val pan = event.calculatePan()
                             val centroid = event.calculateCentroid(useCurrent = true)

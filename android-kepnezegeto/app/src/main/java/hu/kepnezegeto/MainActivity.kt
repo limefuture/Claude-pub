@@ -23,7 +23,9 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        lastNightMode = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
         WindowMode.inMultiWindow = isInMultiWindowMode
+        releaseOrientationUnlessFloating()
         val app = application as App
         setContent {
             AppTheme {
@@ -35,16 +37,32 @@ class MainActivity : ComponentActivity() {
     override fun onMultiWindowModeChanged(isInMultiWindowMode: Boolean, newConfig: Configuration) {
         super.onMultiWindowModeChanged(isInMultiWindowMode, newConfig)
         WindowMode.inMultiWindow = isInMultiWindowMode
-        // Teljes képernyőre visszatérve ismét a telefon forgatása dönt.
-        if (!isInMultiWindowMode) {
-            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-        }
+        releaseOrientationUnlessFloating()
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        // Világos/sötét váltáskor a rendszersáv ikonjainak színe is kövesse.
-        enableEdgeToEdge()
+        WindowMode.inMultiWindow = isInMultiWindowMode
+        releaseOrientationUnlessFloating()
+        // Csak világos/sötét váltáskor állítjuk újra a rendszersávokat, nem
+        // minden átméretezéskor (osztott képernyőn a csúszka húzása is az).
+        val night = newConfig.uiMode and Configuration.UI_MODE_NIGHT_MASK
+        if (night != lastNightMode) {
+            lastNightMode = night
+            enableEdgeToEdge()
+        }
+    }
+
+    private var lastNightMode = Configuration.UI_MODE_NIGHT_UNDEFINED
+
+    /**
+     * Rögzített tájolás csak lebegő ablakban lehet. Teljes képernyőn és osztott
+     * képernyőn a rendszer (a telefon forgatása, illetve a csúszka) dönt.
+     */
+    private fun releaseOrientationUnlessFloating() {
+        if (!isFloatingWindow() && requestedOrientation != ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED) {
+            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        }
     }
 }
 

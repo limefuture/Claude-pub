@@ -1,5 +1,6 @@
 package hu.kepnezegeto
 
+import android.app.Activity
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import androidx.compose.material.icons.Icons
@@ -21,6 +22,17 @@ object WindowMode {
 }
 
 /**
+ * Lebegő (szabadon mozgatható) ablak-e. Osztott képernyőn az ablak a kijelző
+ * teljes szélességét vagy magasságát kitölti, lebegő ablakban egyiket sem.
+ */
+fun Activity.isFloatingWindow(): Boolean {
+    if (!isInMultiWindowMode) return false
+    val bounds = windowManager.currentWindowMetrics.bounds
+    val max = windowManager.maximumWindowMetrics.bounds
+    return bounds.width() < max.width() && bounds.height() < max.height()
+}
+
+/**
  * Lebegő ablakban váltás álló és fekvő ablak között. Teljes képernyőn
  * nem látszik, ott a telefon forgatása dönt.
  */
@@ -28,7 +40,10 @@ object WindowMode {
 fun OrientationToggleButton(tint: Color = LocalContentColor.current) {
     if (!WindowMode.inMultiWindow) return
     val activity = LocalContext.current.findActivity() ?: return
-    val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val configuration = LocalConfiguration.current
+    // Osztott képernyőn nem kérünk rögzített tájolást: ott a csúszka dönt.
+    if (!activity.isFloatingWindow()) return
+    val landscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
     IconButton(onClick = {
         activity.requestedOrientation =
             if (landscape) ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
