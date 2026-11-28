@@ -1,5 +1,7 @@
 # Debug keystore
 
+App: **illrock Drive Player**, package name `com.illrock.driveplayer`.
+
 Fixed debug signing key so the SHA-1 registered in the Google Cloud Console
 Android OAuth client stays the same on every build machine.
 
