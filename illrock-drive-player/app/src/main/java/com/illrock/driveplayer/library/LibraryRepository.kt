@@ -125,9 +125,9 @@ class LibraryRepository(
 
     private fun readSummary() = prefs.getLong(KEY_LAST, 0L) to prefs.getString(KEY_ERROR, null)
 
-    private val networkConstraint = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
-
     companion object {
+        // Lives in the companion so it exists before any instance init block runs.
+        private val networkConstraint = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
         private const val UNIQUE_NOW = "library-scan"
         private const val UNIQUE_DAILY = "library-scan-daily"
         private const val KEY_LAST = "lastScan"

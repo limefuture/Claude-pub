@@ -14,6 +14,7 @@ import com.illrock.driveplayer.tags.TagReader
 import com.illrock.driveplayer.drive.DriveApi
 import com.illrock.driveplayer.drive.DriveHttp
 import com.illrock.driveplayer.playback.PlayerConnection
+import com.illrock.driveplayer.util.CrashReporter
 
 /** Manual dependency container – simple and explicit, no DI framework needed. */
 class AppContainer(app: Application) {
@@ -32,11 +33,20 @@ class AppContainer(app: Application) {
 }
 
 class IllrockApp : Application() {
-    lateinit var container: AppContainer
-        private set
+    private var _container: AppContainer? = null
+
+    /** Null only if start-up itself failed (then MainActivity shows the crash report). */
+    val containerOrNull: AppContainer? get() = _container
+    val container: AppContainer get() = _container ?: error("App start-up failed")
 
     override fun onCreate() {
         super.onCreate()
-        container = AppContainer(this)
+        CrashReporter.install(this)
+        _container = try {
+            AppContainer(this)
+        } catch (t: Throwable) {
+            CrashReporter.record(this, t)
+            null
+        }
     }
 }

@@ -26,6 +26,9 @@ import com.illrock.driveplayer.auth.SignInResult
 import com.illrock.driveplayer.ui.login.LoginScreen
 import com.illrock.driveplayer.ui.shell.AppShell
 import com.illrock.driveplayer.ui.theme.IllrockTheme
+import com.illrock.driveplayer.ui.CrashReportDialog
+import com.illrock.driveplayer.ui.CrashReportScreen
+import com.illrock.driveplayer.util.CrashReporter
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -36,9 +39,21 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         handleIntent(intent)
-        val container = (application as IllrockApp).container
+        val app = application as IllrockApp
+        val container = app.containerOrNull
         setContent {
-            IllrockTheme { AppRoot(container, this, openPlayerRequests.intValue) }
+            IllrockTheme {
+                var report by remember { mutableStateOf(CrashReporter.pending(this)) }
+                if (container == null) {
+                    // Start-up failed: show only the report (nothing else can work).
+                    CrashReportScreen(report ?: "Ismeretlen indítási hiba.", onClose = { finish() })
+                } else {
+                    AppRoot(container, this, openPlayerRequests.intValue)
+                    report?.let { text ->
+                        CrashReportDialog(text, onDismiss = { CrashReporter.clear(this); report = null })
+                    }
+                }
+            }
         }
     }
 
@@ -53,11 +68,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        (application as IllrockApp).container.player.connect()
+        (application as IllrockApp).containerOrNull?.player?.connect()
     }
 
     override fun onStop() {
-        (application as IllrockApp).container.player.disconnect()
+        (application as IllrockApp).containerOrNull?.player?.disconnect()
         super.onStop()
     }
 
