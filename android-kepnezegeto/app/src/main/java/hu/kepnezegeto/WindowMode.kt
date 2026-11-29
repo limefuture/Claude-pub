@@ -3,6 +3,7 @@ package hu.kepnezegeto
 import android.app.Activity
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
+import android.util.DisplayMetrics
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ScreenRotation
 import androidx.compose.material3.Icon
@@ -22,14 +23,25 @@ object WindowMode {
 }
 
 /**
- * Lebegő (szabadon mozgatható) ablak-e. Osztott képernyőn az ablak a kijelző
+ * Lebegő (szabadon mozgatható) ablak-e, szemben az osztott képernyővel.
+ *
+ * Elsőként az Android saját ablakmód-jelzését nézzük (a konfiguráció
+ * szöveges alakjában: "mWindowingMode=freeform" lebegő ablak,
+ * "multi-window" vagy "split-screen" osztott képernyő). Ha ez hiányozna,
+ * a valódi kijelzőmérethez hasonlítunk: osztott képernyőn az ablak a kijelző
  * teljes szélességét vagy magasságát kitölti, lebegő ablakban egyiket sem.
  */
 fun Activity.isFloatingWindow(): Boolean {
     if (!isInMultiWindowMode) return false
+    val cfg = resources.configuration.toString()
+    if (cfg.contains("mWindowingMode=freeform")) return true
+    if (cfg.contains("mWindowingMode=multi-window") || cfg.contains("mWindowingMode=split-screen")) return false
     val bounds = windowManager.currentWindowMetrics.bounds
-    val max = windowManager.maximumWindowMetrics.bounds
-    return bounds.width() < max.width() && bounds.height() < max.height()
+    val real = DisplayMetrics()
+    @Suppress("DEPRECATION")
+    display?.getRealMetrics(real)
+    if (real.widthPixels <= 0 || real.heightPixels <= 0) return true
+    return bounds.width() < real.widthPixels && bounds.height() < real.heightPixels
 }
 
 /**
