@@ -16,7 +16,7 @@ Saját használatra készült, internet nélküli képnézegető és diavetítő
   3. vissza a teljes képre.
 - Lebegő ablakban a forgatás ikonnal válthatsz álló és fekvő ablak között.
 - Diavetítés közben: koppintásra vezérlők (szünet, előző/következő, forgatás),
-  húzással lapozás, nagyításkor az időzítő megáll.
+  húzással lapozás; nagyítás közben is fut tovább.
 
 ## Engedélyek
 

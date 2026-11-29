@@ -90,7 +90,6 @@ private fun SlideshowPlayer(state: AppState, images: List<File>, settings: Slide
     var paused by remember { mutableStateOf(false) }
     var finished by remember { mutableStateOf(false) }
     var showUi by remember { mutableStateOf(false) }
-    var zoomed by remember { mutableStateOf(false) }
     val rotations = remember { mutableStateMapOf<Int, Int>() }
 
     SystemBarsHidden(hidden = !showUi)
@@ -111,16 +110,15 @@ private fun SlideshowPlayer(state: AppState, images: List<File>, settings: Slide
         else if (settings.loop) index = images.lastIndex
     }
 
-    // Időzítő: kézi lapozás, szünet vagy nagyítás után újraindul.
-    LaunchedEffect(index, paused, zoomed) {
-        if (!paused && !zoomed && (images.size > 1 || !settings.loop)) {
+    // Időzítő: kézi lapozás vagy szünet után újraindul; nagyítás közben is fut.
+    LaunchedEffect(index, paused) {
+        if (!paused && (images.size > 1 || !settings.loop)) {
             delay(settings.seconds * 1000L)
             goNext()
         }
     }
     // A következő kép előtöltése, hogy a váltás azonnali legyen.
     LaunchedEffect(index) {
-        zoomed = false
         if (images.size > 1) {
             val n = (index + 1) % images.size
             context.imageLoader.enqueue(fullImageRequest(context, images[n]))
@@ -151,7 +149,6 @@ private fun SlideshowPlayer(state: AppState, images: List<File>, settings: Slide
                 file = images[i],
                 rotation = rotations[i] ?: 0,
                 onTap = { showUi = !showUi },
-                onZoomChanged = { z -> if (i == index) zoomed = z },
             )
         }
 
