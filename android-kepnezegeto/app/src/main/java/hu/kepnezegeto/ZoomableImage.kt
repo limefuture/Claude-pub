@@ -153,6 +153,7 @@ fun ZoomableImage(
     file: File,
     rotation: Int,
     modifier: Modifier = Modifier,
+    displayMode: DisplayMode = DisplayMode.FIT,
     onTap: () -> Unit = {},
     onZoomChanged: (Boolean) -> Unit = {},
 ) {
@@ -169,7 +170,7 @@ fun ZoomableImage(
     val currentOnTap by rememberUpdatedState(onTap)
     val currentOnZoom by rememberUpdatedState(onZoomChanged)
 
-    LaunchedEffect(norm) { zoom.reset() }
+    LaunchedEffect(norm, displayMode) { zoom.reset() }
     LaunchedEffect(zoom) {
         snapshotFlow { zoom.isZoomed }.distinctUntilChanged().collect { currentOnZoom(it) }
     }
@@ -266,10 +267,27 @@ fun ZoomableImage(
             val rotH = if (swapped) iw else ih
             val cw = container.width.toFloat()
             val ch = container.height.toFloat()
-            val fit = min(cw / rotW, ch / rotH)
-            SideEffect { zoom.update(rotW * fit, rotH * fit, cw, ch) }
-            val w = with(density) { (iw * fit).toDp() }
-            val h = with(density) { (ih * fit).toDp() }
+            // A kép doboza forgatás előtt (boxW × boxH) és a forgatott kép
+            // képernyőn látható mérete (shownW × shownH) a választott mód szerint.
+            val boxW: Float
+            val boxH: Float
+            when (displayMode) {
+                DisplayMode.STRETCH -> {
+                    boxW = if (swapped) ch else cw
+                    boxH = if (swapped) cw else ch
+                }
+                else -> {
+                    val base = if (displayMode == DisplayMode.FILL) max(cw / rotW, ch / rotH)
+                    else min(cw / rotW, ch / rotH)
+                    boxW = iw * base
+                    boxH = ih * base
+                }
+            }
+            val shownW = if (swapped) boxH else boxW
+            val shownH = if (swapped) boxW else boxH
+            SideEffect { zoom.update(shownW, shownH, cw, ch) }
+            val w = with(density) { boxW.toDp() }
+            val h = with(density) { boxH.toDp() }
             Image(
                 painter = painter,
                 contentDescription = file.name,

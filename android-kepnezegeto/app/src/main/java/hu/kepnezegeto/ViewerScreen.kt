@@ -14,7 +14,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import android.widget.Toast
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AspectRatio
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PlaylistAdd
@@ -36,6 +38,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import java.io.File
@@ -54,6 +57,7 @@ fun ViewerScreen(state: AppState, images: List<File>, start: Int) {
     val rotations = remember { mutableStateMapOf<Int, Int>() }
     var zoomed by remember { mutableStateOf(false) }
     var showUi by rememberSaveable { mutableStateOf(true) }
+    val context = LocalContext.current
     LaunchedEffect(pagerState.currentPage) { zoomed = false }
 
     SystemBarsHidden(hidden = !showUi)
@@ -67,6 +71,7 @@ fun ViewerScreen(state: AppState, images: List<File>, start: Int) {
             modifier = Modifier.fillMaxSize(),
         ) { page ->
             ZoomableImage(
+                displayMode = state.displayMode,
                 file = images[page],
                 rotation = rotations[page] ?: 0,
                 onTap = { showUi = !showUi },
@@ -109,6 +114,10 @@ fun ViewerScreen(state: AppState, images: List<File>, start: Int) {
                     )
                 }
                 OrientationToggleButton(tint = Color.White)
+                IconButton(onClick = {
+                    val mode = state.cycleDisplayMode()
+                    Toast.makeText(context, mode.label, Toast.LENGTH_SHORT).show()
+                }) { Icon(Icons.Filled.AspectRatio, "Képarány: " + state.displayMode.label, tint = Color.White) }
                 IconButton(onClick = { rotations[current] = (rotations[current] ?: 0) - 90 }) {
                     Icon(Icons.Filled.RotateLeft, "Forgatás balra", tint = Color.White)
                 }

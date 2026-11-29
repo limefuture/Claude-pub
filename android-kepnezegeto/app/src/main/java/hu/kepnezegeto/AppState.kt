@@ -40,6 +40,16 @@ class AppState(context: Context, val store: PlaylistStore) {
     var slideshowRequest by mutableStateOf<SlideshowRequest?>(null)
     var addRequest by mutableStateOf<List<PlaylistItem>?>(null)
 
+    /** Képillesztés a nézegetőben és a diavetítésben (megjegyezve). */
+    var displayMode by mutableStateOf(prefs.displayMode)
+        private set
+
+    fun cycleDisplayMode(): DisplayMode {
+        displayMode = displayMode.next()
+        prefs.displayMode = displayMode
+        return displayMode
+    }
+
     val scrollPositions = HashMap<String, Int>()
 
     private fun initialDir(): File? {

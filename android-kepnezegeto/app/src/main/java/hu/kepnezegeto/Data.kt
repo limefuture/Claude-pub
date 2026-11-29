@@ -112,6 +112,15 @@ class PlaylistStore(context: Context) {
     }
 }
 
+/** A kép illesztése a képernyőhöz, mint a VLC képarány gombja. */
+enum class DisplayMode(val label: String) {
+    FIT("Teljes kép (fekete sávokkal)"),
+    FILL("Képernyő kitöltése (vágással)"),
+    STRETCH("Nyújtás (torzítással)");
+
+    fun next(): DisplayMode = entries[(ordinal + 1) % entries.size]
+}
+
 class Prefs(context: Context) {
     private val sp = context.getSharedPreferences("beallitasok", Context.MODE_PRIVATE)
 
@@ -127,6 +136,12 @@ class Prefs(context: Context) {
         includeSubfolders = sp.getBoolean("sub", false),
         loop = sp.getBoolean("loop", true),
     )
+
+    var displayMode: DisplayMode
+        get() = DisplayMode.entries.firstOrNull { it.name == sp.getString("displayMode", null) } ?: DisplayMode.FIT
+        set(value) {
+            sp.edit().putString("displayMode", value.name).apply()
+        }
 
     fun saveSettings(s: SlideshowSettings) {
         sp.edit()

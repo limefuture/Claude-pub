@@ -19,7 +19,9 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import android.widget.Toast
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AspectRatio
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
@@ -146,6 +148,7 @@ private fun SlideshowPlayer(state: AppState, images: List<File>, settings: Slide
     ) {
         Crossfade(targetState = index, animationSpec = tween(durationMillis = 700), label = "dia") { i ->
             ZoomableImage(
+                displayMode = state.displayMode,
                 file = images[i],
                 rotation = rotations[i] ?: 0,
                 onTap = { showUi = !showUi },
@@ -193,6 +196,10 @@ private fun SlideshowPlayer(state: AppState, images: List<File>, settings: Slide
                     )
                 }
                 OrientationToggleButton(tint = Color.White)
+                IconButton(onClick = {
+                    val mode = state.cycleDisplayMode()
+                    Toast.makeText(context, mode.label, Toast.LENGTH_SHORT).show()
+                }) { Icon(Icons.Filled.AspectRatio, "Képarány: " + state.displayMode.label, tint = Color.White) }
                 IconButton(onClick = { rotations[index] = (rotations[index] ?: 0) - 90 }) {
                     Icon(Icons.Filled.RotateLeft, "Forgatás balra", tint = Color.White)
                 }
