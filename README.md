@@ -38,3 +38,10 @@ python3 generator/build.py
 ```
 
 A mintaháttér (`generator/src/sample_tunnel.webp`) a moodboard „A · alagút” vázlatából készült.
+
+---
+
+## Barkács Vízmérték (Android app)
+
+A `vizmertek-app/` mappában egy androidos vízmérték és barkácssegéd app van. Leírás és letölthető APK:
+[`vizmertek-app/README.md`](vizmertek-app/README.md).
