@@ -113,7 +113,6 @@ fun ViewerScreen(state: AppState, images: List<File>, start: Int) {
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
-                OrientationToggleButton(tint = Color.White)
                 IconButton(onClick = {
                     val mode = state.cycleDisplayMode()
                     Toast.makeText(context, mode.label, Toast.LENGTH_SHORT).show()
@@ -147,6 +146,7 @@ fun ViewerScreen(state: AppState, images: List<File>, start: Int) {
                     style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.weight(1f),
                 )
+                OrientationToggleButton(tint = Color.White)
                 IconButton(onClick = {
                     state.addRequest = listOf(PlaylistItem(file.absolutePath, false))
                 }) { Icon(Icons.Filled.PlaylistAdd, "Hozzáadás listához", tint = Color.White) }

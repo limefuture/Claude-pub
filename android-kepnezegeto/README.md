@@ -15,7 +15,7 @@ Saját használatra készült, internet nélküli képnézegető és diavetítő
 - **Képarány gomb** (mint a VLC-ben): teljes kép fekete sávokkal → képernyő kitöltése vágással → nyújtás.
 - **Dupla koppintás**: 1. kitölti a képernyőt → 2. belenagyít a koppintás helyére →
   3. vissza a teljes képre.
-- Forgatás gomb (mint a VLC lakatja): koppintásra álló ↔ fekvő és rögzít, hosszú nyomásra automatikus. Teljes képernyőn és lebegő ablakban látszik, osztott képernyőn nem.
+- Forgatás gomb (mint a VLC lakatja): koppintásra álló ↔ fekvő és rögzít, hosszú nyomásra automatikus. Minden ablakmódban látszik, az alsó sávban.
 - Diavetítés közben: koppintásra vezérlők (szünet, előző/következő, forgatás),
   húzással lapozás; nagyítás közben is fut tovább.
 

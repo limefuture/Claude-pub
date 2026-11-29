@@ -25,7 +25,6 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         lastNightMode = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
         WindowMode.inMultiWindow = isInMultiWindowMode
-        releaseOrientationInSplitScreen()
         val app = application as App
         setContent {
             AppTheme {
@@ -37,14 +36,14 @@ class MainActivity : ComponentActivity() {
     override fun onMultiWindowModeChanged(isInMultiWindowMode: Boolean, newConfig: Configuration) {
         super.onMultiWindowModeChanged(isInMultiWindowMode, newConfig)
         WindowMode.inMultiWindow = isInMultiWindowMode
-        releaseOrientationInSplitScreen()
+        releaseOrientationLock()
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         WindowMode.inMultiWindow = isInMultiWindowMode
-        // Itt nem oldjuk fel a tájolást: egy fekvő lebegő ablak is lehet olyan
-        // széles, mint a kijelző. Csak ablakmód-váltáskor (lásd fent).
+        // Itt nem oldjuk fel a tájolást (a gomb maga is átméretezést okoz);
+        // csak ablakmód-váltáskor (lásd fent).
         // Csak világos/sötét váltáskor állítjuk újra a rendszersávokat, nem
         // minden átméretezéskor (osztott képernyőn a csúszka húzása is az).
         val night = newConfig.uiMode and Configuration.UI_MODE_NIGHT_MASK
@@ -57,12 +56,12 @@ class MainActivity : ComponentActivity() {
     private var lastNightMode = Configuration.UI_MODE_NIGHT_UNDEFINED
 
     /**
-     * Osztott képernyőn nem tartunk rögzített tájolást, mert ott a csúszka
-     * dönt (különben visszaugrik a felére). Teljes képernyőn és lebegő
-     * ablakban a felhasználó választása marad.
+     * Ablakmód-váltáskor (teljes képernyő ↔ lebegő ablak / osztott képernyő)
+     * feloldjuk a korábbi rögzítést: osztott képernyőn így nem ugrik vissza a
+     * csúszka, lebegő ablakban pedig a gombbal újra lehet választani.
      */
-    private fun releaseOrientationInSplitScreen() {
-        if (isSplitScreen() && requestedOrientation != ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED) {
+    private fun releaseOrientationLock() {
+        if (requestedOrientation != ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED) {
             setOrientationLock(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED)
         }
     }

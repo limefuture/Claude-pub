@@ -3,7 +3,6 @@ package hu.kepnezegeto
 import android.app.Activity
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
-import android.util.DisplayMetrics
 import android.widget.Toast
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
@@ -35,36 +34,15 @@ object WindowMode {
     var orientationLocked by mutableStateOf(false)
 }
 
-/**
- * Biztosan osztott képernyő-e. Csak ilyenkor rejtjük el a tájolás gombot és
- * oldjuk fel a rögzítést, mert ott a csúszka dönt az ablak méretéről.
- *
- * Osztott képernyőn az ablak a kijelző teljes szélességét vagy magasságát
- * kitölti; lebegő ablakban egyiket sem. A "freeform" ablakmód mindig lebegő.
- */
-fun Activity.isSplitScreen(): Boolean {
-    if (!isInMultiWindowMode) return false
-    val cfg = resources.configuration.toString()
-    if (cfg.contains("mWindowingMode=freeform")) return false
-    val bounds = windowManager.currentWindowMetrics.bounds
-    val real = DisplayMetrics()
-    @Suppress("DEPRECATION")
-    display?.getRealMetrics(real)
-    if (real.widthPixels <= 0 || real.heightPixels <= 0) {
-        return cfg.contains("mWindowingMode=multi-window") || cfg.contains("mWindowingMode=split-screen")
-    }
-    val tolerance = 4
-    return bounds.width() >= real.widthPixels - tolerance || bounds.height() >= real.heightPixels - tolerance
-}
-
 fun Activity.setOrientationLock(orientation: Int) {
     requestedOrientation = orientation
     WindowMode.orientationLocked = orientation != ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
 }
 
 /**
- * Álló / fekvő váltás, mint a VLC lakat gombja. Teljes képernyőn és lebegő
- * ablakban is látszik; osztott képernyőn nem.
+ * Álló / fekvő váltás, mint a VLC lakat gombja. Minden ablakmódban látszik
+ * (egyes telefonok a lebegő ablakot kicsinyített teljes képernyőként adják az
+ * appnak, így az nem különböztethető meg az osztott képernyőtől).
  * Koppintás: átvált a másik tájolásra és rögzíti. Hosszú nyomás: automatikus.
  */
 @OptIn(ExperimentalFoundationApi::class)
@@ -73,9 +51,6 @@ fun OrientationToggleButton(tint: Color = LocalContentColor.current) {
     val context = LocalContext.current
     val activity = context.findActivity() ?: return
     val configuration = LocalConfiguration.current
-    // A WindowMode.inMultiWindow olvasása miatt ablakmód-váltáskor is frissül.
-    // Ha mi rögzítettük a tájolást, mindig látszik, hogy vissza lehessen váltani.
-    if (!WindowMode.orientationLocked && WindowMode.inMultiWindow && activity.isSplitScreen()) return
     val landscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
     val locked = WindowMode.orientationLocked
     Box(

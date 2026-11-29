@@ -195,7 +195,6 @@ private fun SlideshowPlayer(state: AppState, images: List<File>, settings: Slide
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
-                OrientationToggleButton(tint = Color.White)
                 IconButton(onClick = {
                     val mode = state.cycleDisplayMode()
                     Toast.makeText(context, mode.label, Toast.LENGTH_SHORT).show()
@@ -234,6 +233,7 @@ private fun SlideshowPlayer(state: AppState, images: List<File>, settings: Slide
                     horizontalArrangement = Arrangement.spacedBy(24.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    OrientationToggleButton(tint = Color.White)
                     IconButton(onClick = { goPrev() }) {
                         Icon(Icons.Filled.SkipPrevious, "Előző", tint = Color.White, modifier = Modifier.size(36.dp))
                     }
