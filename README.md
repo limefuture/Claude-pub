@@ -37,4 +37,4 @@ A forrás a `generator/src/flyer.template.html`. A build beágyazza a logókat �
 python3 generator/build.py
 ```
 
-A mintaháttér (`generator/src/sample_skyline.webp`) egy éjszakai Skyline-fotó. Megnyitáskor saját kivágással töltődik be, hogy a kocsi hátulja balra kerüljön, a „Pozíciók visszaállítása” gomb ezt hozza vissza.
+A mintaháttér (`generator/src/sample_garage.webp`) egy ezüst 240SX egy mélygarázsban, égő fényszórókkal. Megnyitáskor saját kivágással töltődik be: álló formátumokon a kocsi a bal szélre kerül, a feliratoktól távol. A „Pozíciók visszaállítása” gomb ezt hozza vissza.

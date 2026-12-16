@@ -33,7 +33,7 @@ def main():
         "__WORDMARK_RED__": svg_uri(logo / "VANDALISM_logo_piros.svg"),
         "__WORDMARK__": svg_uri(logo / "VANDALISM_logo_feher.svg"),
         "__MONOGRAM__": svg_uri(logo / "V-monogram_feher.svg"),
-        "__SAMPLE__": bin_uri(ROOT / "generator" / "src" / "sample_skyline.webp", "image/webp"),
+        "__SAMPLE__": bin_uri(ROOT / "generator" / "src" / "sample_garage.webp", "image/webp"),
     }.items():
         html = html.replace(key, value)
     BODY_ONLY.parent.mkdir(exist_ok=True)

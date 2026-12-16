@@ -92,7 +92,7 @@ figcaption .t b{font-family:var(--display);font-stretch:85%;font-weight:650;text
     <div class="drop" id="drop">
       <img class="thumb" id="thumb" alt="">
       <div class="meta">
-        <span class="name" id="bgname">Minta: Skyline fotó</span>
+        <span class="name" id="bgname">Minta: garázs fotó</span>
         <label class="btn" for="f-file">Kép kiválasztása…</label>
         <input type="file" id="f-file" accept="image/*" hidden>
       </div>
@@ -180,7 +180,7 @@ FORMATS.forEach(f=>{f.fx0=f.fx;f.fy0=f.fy;});
 const WORD_AR=1426.18/4764.51, MONO_AR=1172/832;
 
 const $=id=>document.getElementById(id);
-const S={img:null,iw:0,ih:0,pal:null,name:'Minta: Skyline fotó'};
+const S={img:null,iw:0,ih:0,pal:null,name:'Minta: garázs fotó'};
 const imgs={};
 function loadImg(src){return new Promise((ok,err)=>{const im=new Image();im.onload=()=>ok(im);im.onerror=err;im.src=src;});}
 
@@ -345,8 +345,8 @@ const pair=document.createElement('div');pair.className='pair';pair.append(figur
 let queued=false;
 function renderAll(){if(queued)return;queued=true;requestAnimationFrame(()=>{queued=false;FORMATS.forEach(f=>draw(f,cvs[f.id]));});}
 
-// Starting crop for a background; the sample photo keeps the Skyline's rear on the left, clear of the type
-const PLAIN_VIEW={zoom:100,fx:{}}, SAMPLE_VIEW={zoom:130,fx:{'16x9':1,'4x5':1,'9x16':.9}};
+// Starting crop for a background; on 4:5 and 9:16 the sample photo's car sits cut off at the left edge, clear of the type
+const PLAIN_VIEW={zoom:100,fx:{}}, SAMPLE_VIEW={zoom:100,fx:{'16x9':.5,'4x5':1,'9x16':.95}};
 function applyView(){const v=S.view||PLAIN_VIEW;FORMATS.forEach(f=>{f.fx=v.fx[f.id]??f.fx0;f.fy=f.fy0;});$('f-zoom').value=v.zoom;$('o-zoom').textContent=v.zoom+'%';}
 async function setBackground(src,name,view){
  try{const im=await loadImg(src);S.img=im;S.iw=im.naturalWidth;S.ih=im.naturalHeight;S.name=name;
@@ -401,7 +401,7 @@ $('dl-all').addEventListener('click',async()=>{if(!check())return;status('Kész�
 Promise.all([loadImg(WORDMARK).then(i=>imgs.word=i),loadImg(MONOGRAM).then(i=>imgs.mono=i)]).then(renderAll);
 const fontLoads=[['400 100px "Inter"','0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ'],['500 100px "Inter"','ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789ÁÉÍÓÖŐÚÜŰ'],['300 40px "Noto Sans JP"',KATAKANA],['400 40px "BIZ UDPMincho"','VANDALISM@.0123456789 BUDAPEST'+KATAKANA]];
 if(document.fonts)Promise.all(fontLoads.map(([f,t])=>document.fonts.load(f,t).catch(()=>{}))).then(renderAll);
-setBackground(SAMPLE,'Minta: Skyline fotó',SAMPLE_VIEW);
+setBackground(SAMPLE,'Minta: garázs fotó',SAMPLE_VIEW);
 showPalette();renderAll();
 })();
 </script>
