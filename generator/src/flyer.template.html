@@ -92,7 +92,7 @@ figcaption .t b{font-family:var(--display);font-stretch:85%;font-weight:650;text
     <div class="drop" id="drop">
       <img class="thumb" id="thumb" alt="">
       <div class="meta">
-        <span class="name" id="bgname">Minta: alagút (moodboard A vázlat)</span>
+        <span class="name" id="bgname">Minta: Skyline fotó</span>
         <label class="btn" for="f-file">Kép kiválasztása…</label>
         <input type="file" id="f-file" accept="image/*" hidden>
       </div>
@@ -180,7 +180,7 @@ FORMATS.forEach(f=>{f.fx0=f.fx;f.fy0=f.fy;});
 const WORD_AR=1426.18/4764.51, MONO_AR=1172/832;
 
 const $=id=>document.getElementById(id);
-const S={img:null,iw:0,ih:0,pal:null,name:'Minta: alagút (moodboard A vázlat)'};
+const S={img:null,iw:0,ih:0,pal:null,name:'Minta: Skyline fotó'};
 const imgs={};
 function loadImg(src){return new Promise((ok,err)=>{const im=new Image();im.onload=()=>ok(im);im.onerror=err;im.src=src;});}
 
@@ -345,9 +345,12 @@ const pair=document.createElement('div');pair.className='pair';pair.append(figur
 let queued=false;
 function renderAll(){if(queued)return;queued=true;requestAnimationFrame(()=>{queued=false;FORMATS.forEach(f=>draw(f,cvs[f.id]));});}
 
-async function setBackground(src,name){
+// Starting crop for a background; the sample photo keeps the Skyline's rear on the left, clear of the type
+const PLAIN_VIEW={zoom:100,fx:{}}, SAMPLE_VIEW={zoom:130,fx:{'16x9':1,'4x5':1,'9x16':.9}};
+function applyView(){const v=S.view||PLAIN_VIEW;FORMATS.forEach(f=>{f.fx=v.fx[f.id]??f.fx0;f.fy=f.fy0;});$('f-zoom').value=v.zoom;$('o-zoom').textContent=v.zoom+'%';}
+async function setBackground(src,name,view){
  try{const im=await loadImg(src);S.img=im;S.iw=im.naturalWidth;S.ih=im.naturalHeight;S.name=name;
-  S.pal=analyse(im,S.iw,S.ih);S.accIdx=0;FORMATS.forEach(f=>{f.fx=f.fx0;f.fy=f.fy0;});
+  S.pal=analyse(im,S.iw,S.ih);S.accIdx=0;S.view=view||PLAIN_VIEW;applyView();
   $('thumb').src=src;$('bgname').textContent=name;showPalette();renderAll();status('');}
  catch(e){status('Ezt a fájlt nem tudtam képként megnyitni. Próbáld JPG, PNG vagy WebP formátumban.');}}
 function readFile(file){if(!file||!file.type.startsWith('image/')){status('Ez nem képfájl. JPG, PNG vagy WebP képet tölts fel.');return;}
@@ -361,7 +364,7 @@ window.addEventListener('paste',e=>{const it=[...(e.clipboardData?.items||[])].f
 $('form').addEventListener('submit',e=>e.preventDefault());
 $('form').addEventListener('input',e=>{['zoom','lock','lu','shade','grain','grade','glow'].forEach(k=>{$('o-'+k).textContent=$('f-'+k).value+(['zoom','lock','lu'].includes(k)?'%':'');});
  renderAll();});
-$('reset').addEventListener('click',()=>{FORMATS.forEach(f=>{f.fx=f.fx0;f.fy=f.fy0;});$('f-zoom').value=100;$('o-zoom').textContent='100%';renderAll();});
+$('reset').addEventListener('click',()=>{applyView();renderAll();});
 
 /* ---------- export ---------- */
 function status(t){$('status').textContent=t;}
@@ -398,7 +401,7 @@ $('dl-all').addEventListener('click',async()=>{if(!check())return;status('Kész�
 Promise.all([loadImg(WORDMARK).then(i=>imgs.word=i),loadImg(MONOGRAM).then(i=>imgs.mono=i)]).then(renderAll);
 const fontLoads=[['400 100px "Inter"','0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ'],['500 100px "Inter"','ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789ÁÉÍÓÖŐÚÜŰ'],['300 40px "Noto Sans JP"',KATAKANA],['400 40px "BIZ UDPMincho"','VANDALISM@.0123456789 BUDAPEST'+KATAKANA]];
 if(document.fonts)Promise.all(fontLoads.map(([f,t])=>document.fonts.load(f,t).catch(()=>{}))).then(renderAll);
-setBackground(SAMPLE,'Minta: alagút (moodboard A vázlat)');
+setBackground(SAMPLE,'Minta: Skyline fotó',SAMPLE_VIEW);
 showPalette();renderAll();
 })();
 </script>
