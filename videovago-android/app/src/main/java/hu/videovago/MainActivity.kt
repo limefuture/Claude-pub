@@ -2,10 +2,12 @@ package hu.videovago
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.view.View
+import android.widget.Toast
 
 /** Start screen: pick a video (or receive one via Share), then choose the editing mode. */
 class MainActivity : Activity() {
@@ -14,6 +16,7 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
         findViewById<View>(R.id.tileOpen).setOnClickListener { pickVideo() }
+        findViewById<View>(R.id.tileJoin).setOnClickListener { pickVideos() }
         if (savedInstanceState == null) handleIntent(intent)
     }
 
@@ -23,6 +26,12 @@ class MainActivity : Activity() {
     }
 
     private fun handleIntent(intent: Intent?) {
+        if (intent?.action == Intent.ACTION_SEND_MULTIPLE) {
+            @Suppress("DEPRECATION")
+            val list = intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)
+            if (!list.isNullOrEmpty()) openJoin(list)
+            return
+        }
         val u: Uri? = when (intent?.action) {
             Intent.ACTION_SEND -> {
                 @Suppress("DEPRECATION")
@@ -42,6 +51,16 @@ class MainActivity : Activity() {
         startActivityForResult(i, REQ_OPEN)
     }
 
+    private fun pickVideos() {
+        val i = Intent(Intent.ACTION_OPEN_DOCUMENT)
+            .addCategory(Intent.CATEGORY_OPENABLE)
+            .setType("video/*")
+            .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+        Toast.makeText(this, "Hosszan nyomva több videót is kijelölhetsz", Toast.LENGTH_LONG).show()
+        @Suppress("DEPRECATION")
+        startActivityForResult(i, REQ_JOIN)
+    }
+
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
@@ -50,6 +69,17 @@ class MainActivity : Activity() {
             runCatching { contentResolver.takePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
             chooseMode(u)
         }
+        if (requestCode == REQ_JOIN && resultCode == RESULT_OK && data != null) {
+            val list = pickedVideos(this, data)
+            if (list.isNotEmpty()) openJoin(list)
+        }
+    }
+
+    private fun openJoin(list: List<Uri>) {
+        startActivity(
+            Intent(this, EditorActivity::class.java)
+                .putStringArrayListExtra(EditorActivity.EXTRA_JOIN, ArrayList(list.map { it.toString() })),
+        )
     }
 
     private fun chooseMode(u: Uri) {
@@ -72,5 +102,16 @@ class MainActivity : Activity() {
 
     companion object {
         private const val REQ_OPEN = 1
+        private const val REQ_JOIN = 2
+
+        /** Videos chosen in the system picker, one or more. */
+        fun pickedVideos(ctx: Context, data: Intent): List<Uri> {
+            val clip = data.clipData
+            val list = if (clip != null) (0 until clip.itemCount).mapNotNull { clip.getItemAt(it).uri } else listOfNotNull(data.data)
+            for (u in list) {
+                runCatching { ctx.contentResolver.takePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            }
+            return list
+        }
     }
 }

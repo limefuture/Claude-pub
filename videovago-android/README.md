@@ -1,7 +1,7 @@
 # Videóvágó Androidra – veszteségmentes
 
 Az asztali [Videóvágó](../videovago/README.md) natív Android változata. Ugyanazt tudja:
-**újrakódolás nélkül** vág, forgat és álló formátumra kivág, akár 4K 60 fps-es HEVC/H.264 felvételt is, internet
+**újrakódolás nélkül** vág, forgat, képrészt vág ki és videókat fűz össze, akár 4K 60 fps-es HEVC/H.264 felvételt is, internet
 nélkül. Az eredeti képkockák bitre változatlanul kerülnek át az új fájlba.
 
 Android 10 vagy újabb kell hozzá. Engedélyt nem kér, külső könyvtárat nem használ (az APK kb. 1-2 MB).
@@ -27,7 +27,8 @@ Az újabb buildek ugyanazzal a kulccsal vannak aláírva, így a régi fölé te
    - `{` / `}`: a kijelölt rész eleje/vége a lejátszófej helyére kerül. `|◀` a rész elejére ugrik,
      a hangszóró az előnézet hangját némítja, a forgatás gomb 90°-ot fordít (hosszan nyomva visszaállítja).
    - **Nagyítás**: a videó két ujjal nagyítható és mozgatható, dupla koppintásra visszaáll.
-   - **Kivágás** gomb: álló 9:16 keret kerül a videóra, ezt egy ujjal húzhatod a megtartandó részre.
+   - **Kivágás** gomb: álló (9:16) vagy fekvő (16:9) keret kerül a videóra. Egy ujjal húzhatod a
+     megtartandó részre, a sarkainál méretezheted, így azonos képarányú videóba is belevághatsz.
    - **Képsáv**: a videó bélyegképei a hang hullámformájával. Több vágás módban a törölt részek pirosak,
      a kijelöltnek húzható fogantyúi vannak; a koppintás kijelöl. Két ujjal vagy a nagyítókkal nagyítható.
    - A fejléc gombjai: `+` új rész, kuka (törlés), áthúzott hangszóró (a kimenet hang nélkül),
@@ -36,7 +37,11 @@ Az újabb buildek ugyanazzal a kulccsal vannak aláírva, így a régi fölé te
      kulcskockánként lépnek), alatta középen a kész videó hossza.
    - **Kimeneti beállítások**: a fájlnév, a beállítás ikonnal a hang és a külön fájlokba mentés.
    - Lent: ✕ kilépés, ⋮ (eredmény előnézete, videó adatai, súgó), ✓ **mentés**.
-3. A kész MP4 a **Filmek/Videovago** mappába kerül, a végén le is játszhatod vagy megoszthatod.
+3. **Videók összefűzése** (külön gomb a kezdőképernyőn, vagy több videó megosztása a Galériából):
+   a videók egy közös idővonalra kerülnek, ahol a Több vágáshoz hasonlóan jelölheted ki a felesleges
+   részeket. A lista gombbal adhatsz hozzá újat és rendezheted őket, a forgatás a lejátszófejnél
+   lévő videóra vonatkozik.
+4. A kész MP4 a **Filmek/Videovago** mappába kerül, a végén le is játszhatod vagy megoszthatod.
 
 ## Hogyan működik
 
@@ -52,6 +57,12 @@ Az újabb buildek ugyanazzal a kulccsal vannak aláírva, így a régi fölé te
 - **Kivágás:** a H.264 és HEVC videók fejlécében (SPS) van egy vágóablak, a lejátszó csak az abba
   eső képrészt adja ki. Az app ezt írja át, így a kész videó tényleges felbontása a kivágott részé
   (4K-ból 1216×2160, Full HD-ból 608×1080), a kódolt képkockák pedig változatlanok.
+- **Összefűzés:** egy MP4 videósávnak egyetlen képmérete, kodeke és forgatása van. Az ebben egyező
+  videók képkockái változatlanul másolódnak (ha a kódolási fejléceik eltérnek, mindegyik a sajátját viszi
+  magával). Az eltérő videókat az app megkérdezi, majd **csak azokat** kódolja át ahhoz a formátumhoz,
+  amelyikből a legtöbb van; a képet nem torzítja, a különbséget fekete sáv tölti ki. A hangnál ugyanígy:
+  csak az eltérő mintavételű vagy hiányzó hangot alakítja át. Választható a külön fájlokba mentés is,
+  az mindig veszteségmentes.
 - **Előnézet:** a telefon hardveres dekóderével megy, így a 4K 60 fps is folyamatos.
 
 ## Korlátok
@@ -67,6 +78,9 @@ Az újabb buildek ugyanazzal a kulccsal vannak aláírva, így a régi fölé te
   szerkesztő, amely a vágóablakot figyelmen kívül hagyja. HEVC-nél ez ritkább; az Android szoftveres
   H.264-dekódere viszont nagy kivágásnál hibázik (torz vagy vágatlan kép, akár csak a bélyegképen).
   Az app mentés után ellenőrzi, hogy a telefon dekódere jól kezeli-e a kész videót, és szól, ha nem.
+- HDR (10 bites) videó csak ugyanolyan HDR videóval fűzhető egy fájlba. Összefűzéskor képrész nem
+  vágható ki. Ha az azonos méretű videók más-más eszközről származnak, egyes lejátszók (főleg az Apple
+  programjai) a később következő részeket hibásan mutathatják.
 - Exportálás közben az app ébren tartja a képernyőt. Ha bezárod az appot, az exportálás
   megszakad.
 

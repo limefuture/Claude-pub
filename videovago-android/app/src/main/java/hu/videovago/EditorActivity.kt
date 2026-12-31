@@ -23,6 +23,7 @@ import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.PopupMenu
 import android.widget.ProgressBar
+import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import java.util.Locale
@@ -33,6 +34,9 @@ class EditorActivity : Activity() {
 
     companion object {
         const val EXTRA_MULTI = "multi"
+        /** List of videos to put after each other. */
+        const val EXTRA_JOIN = "join"
+        private const val REQ_ADD = 2
         private const val MIN_LEN_US = 50_000L
         private const val MAX_ZOOM = 10f
 
@@ -67,6 +71,7 @@ class EditorActivity : Activity() {
     private lateinit var btnVolume: ImageButton
     private lateinit var btnRotate: ImageButton
     private lateinit var btnCrop: ImageButton
+    private lateinit var btnClips: ImageButton
     private lateinit var btnAdd: ImageButton
     private lateinit var btnDelete: ImageButton
     private lateinit var btnAudio: ImageButton
@@ -77,19 +82,27 @@ class EditorActivity : Activity() {
 
     // state
     private val ui = Handler(Looper.getMainLooper())
-    private lateinit var uri: Uri
+    private val clips = mutableListOf<Clip>()        // one, or several in join mode
+    private var cur = 0                              // the clip under the playhead, loaded in the player
+    private val previews = HashMap<Clip, MediaPreview>()
+    private val waves = HashMap<Clip, FloatArray>()
+    private var join = false
     private var multi = true
-    private var info: VideoInfo? = null
-    private var preview: MediaPreview? = null
+    private var loading = false
+    private var playing = false
     private var player: MediaPlayer? = null
     private var playerReady = false
     private var surface: Surface? = null
     private var posUs = 0L
-    private var rotation = 0
+    private var rotation: Int                        // of the current clip
+        get() = clips.getOrNull(cur)?.rotation ?: 0
+        set(v) { clips.getOrNull(cur)?.rotation = v }
     private var zoom = 1f                            // preview zoom and pan, display only
     private var panX = 0f
     private var panY = 0f
-    private var cropOn = false                       // portrait 9:16 crop
+    private var cropRatio: Pair<Int, Int>? = null    // 9:16 or 16:9 frame, null when not cropping
+    private var cropScale = 1f                       // 1 = as large as fits
+    private var cropAnchor = 0f to 0f                // the corner that stays while another is dragged
     private var cropX = 0.5f                         // its centre, as a fraction of the finished picture
     private var cropY = 0.5f
     private var previewMuted = false
@@ -103,20 +116,24 @@ class EditorActivity : Activity() {
     private val removes = mutableListOf<Segment>()   // multi-cut mode, kept sorted
     private var selected = -1
 
-    private var cutter: LosslessCutter? = null
+    private var exporting = false
+    private var cancelExport: () -> Unit = {}
 
-    private val dur get() = info?.durationUs ?: 0L
+    private var dur = 0L
+    private var keys = LongArray(0)
+    private val info get() = clips.getOrNull(cur)?.info
     private val frameUs: Long
         get() = info?.fps?.takeIf { it > 1 }?.let { (1_000_000.0 / it).toLong() } ?: 33_333L
-    private val keys get() = info?.keyframes ?: LongArray(0)
 
     private val ticker = object : Runnable {
         override fun run() {
             val p = player ?: return
-            if (!playerReady || !p.isPlaying) return
-            posUs = p.currentPosition * 1000L
-            if (previewResult) skipRemoved(p)
-            updatePosition()
+            if (!playing) return
+            if (playerReady && p.isPlaying) {
+                posUs = playerPos(p)
+                if (previewResult) skipRemoved()
+                updatePosition()
+            }
             ui.postDelayed(this, 30)
         }
     }
@@ -126,8 +143,11 @@ class EditorActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_editor)
-        uri = intent.data ?: run { finish(); return }
-        multi = intent.getBooleanExtra(EXTRA_MULTI, true)
+        val list = intent.getStringArrayListExtra(EXTRA_JOIN)?.map { Uri.parse(it) }
+        join = list != null
+        val uris = list ?: listOfNotNull(intent.data)
+        if (uris.isEmpty()) { finish(); return }
+        multi = join || intent.getBooleanExtra(EXTRA_MULTI, true)
 
         texture = findViewById(R.id.texture)
         videoBox = findViewById(R.id.videoBox)
@@ -147,6 +167,7 @@ class EditorActivity : Activity() {
         btnVolume = findViewById(R.id.btnVolume)
         btnRotate = findViewById(R.id.btnRotate)
         btnCrop = findViewById(R.id.btnCrop)
+        btnClips = findViewById(R.id.btnClips)
         btnAdd = findViewById(R.id.btnAdd)
         btnDelete = findViewById(R.id.btnDelete)
         btnAudio = findViewById(R.id.btnAudio)
@@ -158,7 +179,7 @@ class EditorActivity : Activity() {
             findViewById(R.id.btnEndPrev), findViewById(R.id.btnEndNext),
         )
 
-        txtHeader.text = if (multi) "Eltávolítandó részek" else "Megtartott rész"
+        txtHeader.text = if (join) "Összefűzés" else if (multi) "Eltávolítandó részek" else "Megtartott rész"
         btnAdd.visibility = if (multi) View.VISIBLE else View.GONE
         btnDelete.visibility = if (multi) View.VISIBLE else View.GONE
         strip.trimMode = !multi
@@ -192,10 +213,15 @@ class EditorActivity : Activity() {
         btnRotate.setOnClickListener { setRotation(rotation + 90) }
         btnRotate.setOnLongClickListener { setRotation(0); toast("Forgatás visszaállítva"); true }
 
-        btnCrop.setOnClickListener { toggleCrop() }
+        btnCrop.visibility = if (join) View.GONE else View.VISIBLE
+        btnClips.visibility = if (join) View.VISIBLE else View.GONE
+        btnCrop.setOnClickListener { chooseCrop() }
+        btnClips.setOnClickListener { showClips() }
         overlay.onPinch = ::pinch
         overlay.onDrag = ::dragPreview
         overlay.onReset = ::resetZoom
+        overlay.onCornerGrab = ::grabCorner
+        overlay.onCornerDrag = ::dragCorner
 
         findViewById<View>(R.id.btnInfo).setOnClickListener { showHelp() }
         btnAdd.setOnClickListener { addSegment() }
@@ -226,7 +252,7 @@ class EditorActivity : Activity() {
         strip.onEdgeDrag = { isStart, t, done -> pause(); setEdge(isStart, t, done) }
 
         setEnabledAll(false)
-        load()
+        load(uris)
     }
 
     override fun onPause() {
@@ -237,8 +263,8 @@ class EditorActivity : Activity() {
     override fun onDestroy() {
         super.onDestroy()
         ui.removeCallbacksAndMessages(null)
-        cutter?.cancelled = true
-        preview?.close()
+        cancelExport()
+        previews.values.forEach { it.close() }
         player?.release()
         player = null
     }
@@ -248,80 +274,223 @@ class EditorActivity : Activity() {
 
     // ------------------------------------------------------------------ loading
 
-    private fun load() {
+    private fun load(uris: List<Uri>) {
+        loading = true
         Thread {
-            try {
-                val vi = LosslessCutter.probe(this, uri)
-                ui.post { onLoaded(vi) }
-            } catch (e: Exception) {
-                ui.post {
-                    AlertDialog.Builder(this)
-                        .setTitle("Nem sikerült megnyitni")
-                        .setMessage(e.message ?: e.javaClass.simpleName)
-                        .setPositiveButton("OK") { _, _ -> finish() }
-                        .setCancelable(false)
-                        .show()
+            val loaded = ArrayList<Clip>()
+            val failed = ArrayList<String>()
+            for (u in uris) {
+                try {
+                    loaded += Clip(u, LosslessCutter.probe(this, u))
+                } catch (e: Exception) {
+                    failed += e.message ?: e.javaClass.simpleName
                 }
             }
+            ui.post { onLoaded(loaded, failed) }
         }.start()
     }
 
-    private fun onLoaded(vi: VideoInfo) {
+    private fun onLoaded(loaded: List<Clip>, failed: List<String>) {
+        loading = false
         if (isFinishing || isDestroyed) return
-        info = vi
-        keep = Segment(0, vi.durationUs)
-        txtDur.text = t(vi.durationUs)
-        editName.setText(vi.name.substringBeforeLast('.') + "_vagott")
+        if (failed.isNotEmpty()) {
+            AlertDialog.Builder(this)
+                .setTitle(if (failed.size == 1) "Nem sikerült megnyitni" else "${failed.size} videó nem nyitható meg")
+                .setMessage(failed.distinct().joinToString("\n"))
+                .setPositiveButton("OK") { _, _ -> if (clips.isEmpty()) finish() }
+                .setCancelable(false)
+                .show()
+        }
+        if (loaded.isEmpty()) return
+        val first = clips.isEmpty()
+        val thumbH = (64 * resources.displayMetrics.density).toInt()
+        for (c in loaded) previews[c] = MediaPreview(this, c.uri, c.info, thumbH) { ui.post { strip.invalidate() } }
+        Thread {
+            for (c in loaded) {
+                val wf = previews[c]?.computeWaveform() ?: continue
+                ui.post { waves[c] = wf; refreshWave() }
+            }
+        }.start()
 
+        if (!first) {
+            changeClips { clips += loaded }
+            return
+        }
+        clips += loaded
+        keep = Segment(0, dur)
+        val vi = loaded[0].info
+        editName.setText(vi.name.substringBeforeLast('.') + if (join) "_osszefuzve" else "_vagott")
         val sideways = vi.rotation == 90 || vi.rotation == 270
         val dw = if (sideways) vi.height else vi.width
         val dh = if (sideways) vi.width else vi.height
         strip.aspect = dw.toFloat() / max(1, dh)
-        strip.durationUs = vi.durationUs
-        seek.durationUs = vi.durationUs
-
-        val thumbH = (64 * resources.displayMetrics.density).toInt()
-        val pv = MediaPreview(this, uri, vi, thumbH) { ui.post { strip.invalidate() } }
-        preview = pv
-        strip.thumbs = pv
-        Thread {
-            val wf = pv.computeWaveform()
-            ui.post { if (!isDestroyed) strip.waveform = wf }
-        }.start()
+        strip.thumbs = timelineThumbs
 
         txtLoading.visibility = View.GONE
         setEnabledAll(true)
+        refreshTimeline()
         preparePlayer()
-        layoutVideo()
-        refreshSegments()
-        updatePosition()
-        if (vi.audioTrack < 0) {
+        showClip()
+        if (clips.all { it.info.audioTrack < 0 }) {
             keepAudio = false
             btnAudio.isEnabled = false
         }
         refreshButtons()
+        if (join && clips.size > 1) showClips()
     }
 
+    // ------------------------------------------------------------------ timeline of clips
+
+    private fun offsetOf(i: Int): Long {
+        var t = 0L
+        for (k in 0 until i) t += clips[k].info.durationUs
+        return t
+    }
+
+    private fun clipAt(t: Long): Int {
+        var end = 0L
+        for (i in clips.indices) {
+            end += clips[i].info.durationUs
+            if (t < end) return i
+        }
+        return max(0, clips.size - 1)
+    }
+
+    /** Recomputes everything that depends on which clips there are and in what order. */
+    private fun refreshTimeline() {
+        val all = ArrayList<Long>()
+        val borders = ArrayList<Long>()
+        var off = 0L
+        for (c in clips) {
+            if (off > 0) borders += off
+            val k = c.info.keyframes
+            // a clip can always start at its beginning
+            if (k.isEmpty() || k[0] > 500) all += off
+            for (x in k) if (x < c.info.durationUs) all += off + x
+            off += c.info.durationUs
+        }
+        keys = all.toLongArray()
+        dur = off
+        txtDur.text = t(dur)
+        strip.durationUs = dur
+        strip.borders = borders.toLongArray()
+        seek.durationUs = dur
+        refreshWave()
+        refreshSegments()
+        updatePosition()
+    }
+
+    private fun refreshWave() {
+        if (clips.size == 1) {
+            strip.waveform = waves[clips[0]]
+            return
+        }
+        if (dur <= 0) return
+        val n = (dur / 25_000L).toInt().coerceIn(64, 8000)
+        val out = FloatArray(n)
+        var i = 0
+        var off = 0L
+        for (b in 0 until n) {
+            val t = dur * b / n
+            while (i < clips.size - 1 && t >= off + clips[i].info.durationUs) off += clips[i++].info.durationUs
+            val w = waves[clips[i]] ?: continue
+            out[b] = w[((t - off).toDouble() / clips[i].info.durationUs * w.size).toInt().coerceIn(0, w.size - 1)]
+        }
+        strip.waveform = out
+    }
+
+    private val timelineThumbs = object : FilmstripView.ThumbSource {
+        private fun <T> on(t: Long, f: (MediaPreview, Long) -> T): T? {
+            if (clips.isEmpty()) return null
+            val i = clipAt(t)
+            return previews[clips[i]]?.let { f(it, t - offsetOf(i)) }
+        }
+        override fun get(keyUs: Long) = on(keyUs) { p, x -> p.get(x) }
+        override fun request(keyUs: Long) { on(keyUs) { p, x -> p.request(x) } }
+        override fun nearest(t: Long) = on(t) { p, x -> p.nearest(x) }
+    }
+
+    /** Adds, removes or reorders clips; the parts marked for removal stay with their clip. */
+    private fun changeClips(change: () -> Unit) {
+        pause()
+        val cuts = HashMap<Clip, List<Segment>>()
+        clips.forEachIndexed { i, c ->
+            val off = offsetOf(i)
+            cuts[c] = removes.mapNotNull {
+                val a = max(it.startUs - off, 0L)
+                val b = min(it.endUs - off, c.info.durationUs)
+                if (b > a) Segment(a, b) else null
+            }
+        }
+        val shown = clips.getOrNull(cur)
+        change()
+        removes.clear()
+        clips.forEachIndexed { i, c ->
+            val off = offsetOf(i)
+            for (s in cuts[c].orEmpty()) {
+                val prev = removes.lastOrNull()
+                if (prev != null && prev.endUs == off + s.startUs) prev.endUs = off + s.endUs
+                else removes += Segment(off + s.startUs, off + s.endUs)
+            }
+        }
+        selected = -1
+        edited = true
+        cur = clips.indexOf(shown)
+        if (cur < 0) {
+            cur = 0
+            posUs = 0
+            preparePlayer()
+        } else {
+            posUs = offsetOf(cur) + (player?.takeIf { playerReady }?.currentPosition ?: 0) * 1000L
+        }
+        refreshTimeline()
+        showClip()
+    }
+
+    /** Shows the picture settings of the clip under the playhead. */
+    private fun showClip() {
+        rotBadge.visibility = if (rotation != 0) View.VISIBLE else View.GONE
+        rotBadge.text = "↻ $rotation°"
+        resetZoom()
+        refreshButtons()
+    }
+
+    /** Opens the current clip; seeks to the playhead and goes on playing if it was. */
     private fun preparePlayer() {
+        player?.release()
+        playerReady = false
         val p = MediaPlayer()
         player = p
         try {
-            p.setDataSource(this, uri)
+            p.setDataSource(this, clips[cur].uri)
             surface?.let { p.setSurface(it) }
             p.setOnPreparedListener {
                 if (player !== p) return@setOnPreparedListener
                 playerReady = true
-                if (previewMuted) p.setVolume(0f, 0f)
-                p.seekTo(posUs / 1000, MediaPlayer.SEEK_CLOSEST)
+                txtLoading.visibility = View.GONE
+                val v = if (previewMuted) 0f else 1f
+                p.setVolume(v, v)
+                p.seekTo((posUs - offsetOf(cur)) / 1000, MediaPlayer.SEEK_CLOSEST)
+                if (playing) p.start()
             }
             p.setOnCompletionListener {
-                btnPlay.setImageResource(R.drawable.ic_play)
-                posUs = dur
-                updatePosition()
+                if (player !== p) return@setOnCompletionListener
+                if (playing && cur < clips.size - 1) {
+                    seekTo(offsetOf(cur + 1), true)
+                } else {
+                    playing = false
+                    btnPlay.setImageResource(R.drawable.ic_play)
+                    posUs = dur
+                    updatePosition()
+                }
             }
             p.setOnErrorListener { _, what, extra ->
-                txtLoading.visibility = View.VISIBLE
-                txtLoading.text = "Az előnézet nem játszható le ezen a telefonon ($what/$extra).\nA vágás ettől még működhet."
+                if (player === p) {
+                    playing = false
+                    btnPlay.setImageResource(R.drawable.ic_play)
+                    txtLoading.visibility = View.VISIBLE
+                    txtLoading.text = "Az előnézet nem játszható le ezen a telefonon ($what/$extra).\nA vágás ettől még működhet."
+                }
                 true
             }
             p.prepareAsync()
@@ -334,9 +503,8 @@ class EditorActivity : Activity() {
     // ------------------------------------------------------------------ playback
 
     private fun togglePlay() {
-        val p = player ?: return
-        if (!playerReady) return
-        if (p.isPlaying) {
+        if (player == null || info == null) return
+        if (playing) {
             pause()
             return
         }
@@ -345,32 +513,32 @@ class EditorActivity : Activity() {
         val lastEnd = kept.lastOrNull()?.endUs ?: dur
         if (posUs >= lastEnd - frameUs) seekTo(kept.firstOrNull()?.startUs ?: 0, true)
         else if (previewResult && !multi && posUs < keep.startUs) seekTo(keep.startUs, true)
-        p.start()
+        playing = true
+        if (playerReady) player?.start()
         btnPlay.setImageResource(R.drawable.ic_pause)
         ui.removeCallbacks(ticker)
         ui.post(ticker)
     }
 
     private fun pause() {
+        playing = false
         val p = player ?: return
         if (playerReady && p.isPlaying) {
             p.pause()
-            posUs = p.currentPosition * 1000L
+            posUs = playerPos(p)
             updatePosition()
         }
         btnPlay.setImageResource(R.drawable.ic_play)
     }
 
+    private fun playerPos(p: MediaPlayer): Long =
+        offsetOf(cur) + (p.currentPosition * 1000L).coerceIn(0L, max(0L, clips[cur].info.durationUs - 1))
+
     /** "Preview result": jump over removed ranges while playing. */
-    private fun skipRemoved(p: MediaPlayer) {
+    private fun skipRemoved() {
         for (r in removedRanges()) {
             if (posUs >= r.startUs && posUs < r.endUs - frameUs) {
-                if (r.endUs >= dur - frameUs) {
-                    pause()
-                } else {
-                    posUs = r.endUs
-                    p.seekTo(r.endUs / 1000, MediaPlayer.SEEK_CLOSEST)
-                }
+                if (r.endUs >= dur - frameUs) pause() else seekTo(r.endUs, true)
                 return
             }
         }
@@ -379,8 +547,16 @@ class EditorActivity : Activity() {
     private fun seekTo(tUs: Long, precise: Boolean) {
         if (info == null) return
         posUs = tUs.coerceIn(0L, dur)
-        if (playerReady) {
-            player?.seekTo(posUs / 1000, if (precise) MediaPlayer.SEEK_CLOSEST else MediaPlayer.SEEK_PREVIOUS_SYNC)
+        val i = clipAt(posUs)
+        if (i != cur) {
+            cur = i
+            preparePlayer()
+            showClip()
+        } else if (playerReady) {
+            player?.seekTo(
+                (posUs - offsetOf(cur)) / 1000,
+                if (precise) MediaPlayer.SEEK_CLOSEST else MediaPlayer.SEEK_PREVIOUS_SYNC,
+            )
         }
         updatePosition()
     }
@@ -564,7 +740,7 @@ class EditorActivity : Activity() {
         setIconEnabled(btnZoomIn, strip.zoom < 399f)
         tint(btnAudio, if (!keepAudio) R.color.teal else R.color.muted)
         tint(btnWave, if (showWave) R.color.teal else R.color.muted)
-        tint(btnCrop, if (cropOn) R.color.teal else R.color.text)
+        tint(btnCrop, if (cropRatio != null) R.color.teal else R.color.text)
         tint(btnRotate, if (rotation != 0) R.color.teal else R.color.text)
     }
 
@@ -589,14 +765,8 @@ class EditorActivity : Activity() {
         }
         rotation = target
         edited = true
-        rotBadge.visibility = if (rotation != 0) View.VISIBLE else View.GONE
-        rotBadge.text = "↻ $rotation°"
-        resetZoom()
-        if (cropOn && !cropUseful()) {
-            cropOn = false
-            toast("Így a videó már álló 9:16, nincs mit levágni.")
-        }
-        refreshButtons()
+        if (cropRatio != null && cropFull()) cropScale = 0.75f
+        showClip()
     }
 
     /** Size of the finished picture before cropping, with the stored and the added rotation. */
@@ -689,46 +859,179 @@ class EditorActivity : Activity() {
         layoutVideo()
     }
 
-    /** The 9:16 frame in pixels of the finished (rotated) picture, or null when not cropping. */
+    /** The crop frame in pixels of the finished (rotated) picture, or null when not cropping. */
     private fun cropRect(): PxRect? {
-        if (!cropOn) return null
+        val (rw, rh) = cropRatio ?: return null
         val (w, h) = displaySize()
-        return LosslessCrop.fit(w, h, 9, 16, cropX, cropY)
+        return LosslessCrop.fit(w, h, rw, rh, cropX, cropY, cropScale)
     }
 
-    private fun cropUseful(): Boolean {
+    /** True if the frame covers the whole picture, so there is nothing to crop. */
+    private fun cropFull(): Boolean {
         val (w, h) = displaySize()
-        val r = LosslessCrop.fit(w, h, 9, 16, 0.5f, 0.5f)
-        return r.w < w || r.h < h
+        return cropRect()?.let { it.w >= w && it.h >= h } ?: true
     }
 
-    private fun toggleCrop() {
+    private fun chooseCrop() {
         val vi = info ?: return
-        if (!cropOn) {
-            if (!vi.canCrop) {
-                AlertDialog.Builder(this)
-                    .setTitle("Itt nem vágható ki")
-                    .setMessage(
-                        "Újrakódolás nélkül csak H.264 és HEVC videóból lehet kivágni egy képrészt. " +
-                            "Ez a videó más formátumú (${vi.videoMime}).",
-                    )
-                    .setPositiveButton("OK", null)
-                    .show()
-                return
-            }
-            if (!cropUseful()) return toast("A videó már álló 9:16, nincs mit levágni.")
-            toast("Húzd a keretet a megtartandó részre")
+        if (!vi.canCrop) {
+            AlertDialog.Builder(this)
+                .setTitle("Itt nem vágható ki")
+                .setMessage(
+                    "Újrakódolás nélkül csak H.264 és HEVC videóból lehet kivágni egy képrészt. " +
+                        "Ez a videó más formátumú (${vi.videoMime}).",
+                )
+                .setPositiveButton("OK", null)
+                .show()
+            return
         }
-        cropOn = !cropOn
+        val options = listOf("Teljes kép" to null, "Álló (9:16)" to (9 to 16), "Fekvő (16:9)" to (16 to 9))
+        val pm = PopupMenu(this, btnCrop)
+        options.forEachIndexed { i, (name, ratio) ->
+            pm.menu.add(1, i, i, name).setCheckable(true).setChecked(ratio == cropRatio)
+        }
+        pm.menu.setGroupCheckable(1, true, true)
+        pm.setOnMenuItemClickListener {
+            setCrop(options[it.itemId].second)
+            true
+        }
+        pm.show()
+    }
+
+    private fun setCrop(ratio: Pair<Int, Int>?) {
+        if (ratio == cropRatio) return
+        cropRatio = ratio
+        cropX = 0.5f
+        cropY = 0.5f
+        cropScale = 1f
+        if (ratio != null) {
+            // same shape as the video: start smaller, so there is something to move and resize
+            if (cropFull()) cropScale = 0.75f
+            toast("Húzd a keretet a helyére, a sarkainál méretezheted")
+        }
         edited = true
         layoutVideo()
         refreshButtons()
     }
 
+    /** A corner is grabbed (sx, sy = -1 or 1): the opposite one stays where it is. */
+    private fun grabCorner(sx: Int, sy: Int) {
+        val r = cropRect() ?: return
+        cropAnchor = (if (sx > 0) r.x else r.x + r.w).toFloat() to (if (sy > 0) r.y else r.y + r.h).toFloat()
+    }
+
+    private fun dragCorner(sx: Int, sy: Int, x: Float, y: Float) {
+        val (rw, rh) = cropRatio ?: return
+        val (w, h) = displaySize()
+        val v = overlay.videoRect
+        val k = v.width() / w
+        if (k <= 0) return
+        val (ax, ay) = cropAnchor
+        val ratio = rw.toFloat() / rh
+        val largest = LosslessCrop.fit(w, h, rw, rh, 0.5f, 0.5f)
+        val room = min(if (sx > 0) w - ax else ax, (if (sy > 0) h - ay else ay) * ratio)
+        // the short side stays at least 240 px, very small pictures are a problem for decoders
+        val least = min(largest.w.toFloat(), 240 * max(1f, ratio))
+        val wanted = max(((x - v.left) / k - ax) * sx, ((y - v.top) / k - ay) * sy * ratio)
+        val cw = wanted.coerceIn(min(least, room), room)
+        cropScale = min(1f, cw / largest.w)
+        cropX = (ax + sx * cw / 2) / w
+        cropY = (ay + sy * cw / ratio / 2) / h
+        edited = true
+        layoutVideo()
+    }
+
+    // ------------------------------------------------------------------ list of clips
+
+    private fun pickMore() {
+        val i = Intent(Intent.ACTION_OPEN_DOCUMENT)
+            .addCategory(Intent.CATEGORY_OPENABLE)
+            .setType("video/*")
+            .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+        @Suppress("DEPRECATION")
+        startActivityForResult(i, REQ_ADD)
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQ_ADD || resultCode != RESULT_OK || data == null) return
+        val uris = MainActivity.pickedVideos(this, data)
+        if (uris.isNotEmpty()) {
+            toast("Betöltés…")
+            load(uris)
+        }
+    }
+
+    private fun showClips() {
+        val d = resources.displayMetrics.density
+        val rows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        fun fill() {
+            rows.removeAllViews()
+            val whole = JoinPlan(clips.map { Part(it, 0, it.info.durationUs) })
+            clips.forEachIndexed { i, c ->
+                val row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding((20 * d).toInt(), (6 * d).toInt(), (8 * d).toInt(), (6 * d).toInt())
+                }
+                val side = c.totalRotation % 180 != 0
+                val size = if (side) "${c.info.height}×${c.info.width}" else "${c.info.width}×${c.info.height}"
+                val diff = whole.difference(c)
+                val label = TextView(this).apply {
+                    setTextColor(getColor(R.color.text))
+                    textSize = 15f
+                    text = "${i + 1}. ${c.info.name}\n$size, ${t(c.info.durationUs)}" +
+                        (if (diff != null) "\nEltér: $diff" else "")
+                }
+                row.addView(label, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                fun button(icon: Int, turn: Float, hint: String, on: Boolean, act: () -> Unit) {
+                    val b = ImageButton(this)
+                    b.setImageResource(icon)
+                    b.rotation = turn
+                    b.background = null
+                    b.contentDescription = hint
+                    b.isEnabled = on
+                    tint(b, if (on) R.color.text else R.color.disabled)
+                    b.setOnClickListener { act(); fill() }
+                    row.addView(b, LinearLayout.LayoutParams((44 * d).toInt(), (48 * d).toInt()))
+                }
+                button(R.drawable.ic_chevron_left, 90f, "Előrébb", i > 0) { changeClips { clips.add(i - 1, clips.removeAt(i)) } }
+                button(R.drawable.ic_chevron_right, 90f, "Hátrébb", i < clips.size - 1) { changeClips { clips.add(i + 1, clips.removeAt(i)) } }
+                button(R.drawable.ic_delete, 0f, "Eltávolítás", clips.size > 1) {
+                    changeClips { clips.removeAt(i) }
+                    previews.remove(c)?.close()
+                    waves.remove(c)
+                }
+                rows.addView(row)
+            }
+            rows.addView(TextView(this).apply {
+                setTextColor(getColor(R.color.muted))
+                textSize = 13f
+                setPadding((20 * d).toInt(), (10 * d).toInt(), (20 * d).toInt(), 0)
+                text = if (clips.all { whole.difference(it) == null }) "Minden videó azonos formátumú: az export veszteségmentes."
+                else "Az eltérő videókat egy közös fájlhoz át kell kódolni, a többi változatlanul másolódik."
+            })
+        }
+        fill()
+        AlertDialog.Builder(this)
+            .setTitle("Videók sorrendje")
+            .setView(ScrollView(this).apply { addView(rows) })
+            .setPositiveButton("Kész", null)
+            .setNeutralButton("Videó hozzáadása") { _, _ -> if (loading) toast("Betöltés folyamatban…") else pickMore() }
+            .show()
+    }
+
     // ------------------------------------------------------------------ dialogs & menu
 
     private fun showHelp() {
-        val msg = if (multi) {
+        val msg = if (join) {
+            "A videók egymás után, közös idővonalon vannak, fehér vonal jelzi a határukat. A lista gombbal adhatsz " +
+                "hozzájuk újat, vagy cserélheted a sorrendet. A felesleges részeket a + gombbal jelöld ki pirossal. " +
+                "A forgatás mindig a lejátszófejnél lévő videóra vonatkozik.\n\n" +
+                "Az azonos méretű, kodekű és forgatású videók változatlanul, újrakódolás nélkül másolódnak egy fájlba. " +
+                "Az eltérőket mentéskor át kell kódolni, erről az app előbb megkérdez."
+        } else if (multi) {
             "Jelöld ki pirossal azokat a részeket, amelyeket ki akarsz vágni: + gomb (vagy { és } a lejátszófej helyén). " +
                 "A kijelölt rész széleit húzással vagy a < > gombokkal állíthatod, a többi rész összefűzve marad meg."
         } else {
@@ -736,16 +1039,16 @@ class EditorActivity : Activity() {
                 "és a < > gombokat a finomhangoláshoz."
         }
         AlertDialog.Builder(this)
-            .setTitle(if (multi) "Több vágás" else "Vágás")
+            .setTitle(if (join) "Összefűzés" else if (multi) "Több vágás" else "Vágás")
             .setMessage(
                 msg + "\n\nVeszteségmentes vágásnál a megtartott rész csak kulcskockánál kezdődhet, ezért az app " +
                     "ezeket a széleket a legközelebbi kulcskockára igazítja. A rész vége húzással vagy a { } gombokkal " +
                     "bármelyik képkockára állítható. A < > gombok mindkét szélen kulcskockánként lépnek.\n\n" +
                     "A videót két ujjal nagyíthatod, dupla koppintásra visszaáll. A képsáv ugyanígy, vagy a nagyító " +
                     "gombokkal nagyítható.\n\n" +
-                    "A kivágás gomb álló 9:16 keretet tesz a videóra, amit húzással igazíthatsz. A mentett videó " +
-                    "felbontása a kereté lesz, a kép újrakódolása nélkül. A levágott képrész a fájlban rejtve megmarad, " +
-                    "ezért a fájl nem lesz kisebb.\n\n" +
+                    (if (join) "" else "A kivágás gombbal álló (9:16) vagy fekvő (16:9) keretet tehetsz a videóra: húzással " +
+                        "mozgathatod, a sarkainál méretezheted. A mentett videó felbontása a kereté lesz, a kép " +
+                        "újrakódolása nélkül. A levágott képrész a fájlban rejtve megmarad, ezért a fájl nem lesz kisebb.\n\n") +
                     "A forgatás a fájl adatai közé kerül, " +
                     "a képpontokat nem változtatja.",
             )
@@ -754,7 +1057,7 @@ class EditorActivity : Activity() {
     }
 
     private fun showSettings() {
-        val vi = info ?: return
+        if (info == null) return
         val d = resources.displayMetrics.density
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -763,7 +1066,7 @@ class EditorActivity : Activity() {
         val chkAudio = CheckBox(this).apply {
             text = "Hang megtartása"
             isChecked = keepAudio
-            isEnabled = vi.audioTrack >= 0
+            isEnabled = clips.any { it.info.audioTrack >= 0 }
         }
         val chkSeparate = CheckBox(this).apply {
             text = "A megmaradt részek mentése külön fájlokba"
@@ -773,14 +1076,14 @@ class EditorActivity : Activity() {
         box.addView(chkAudio)
         box.addView(chkSeparate)
         val rot = rotation
-        val cropSize = cropRect()?.let { "álló 9:16, ${it.w}×${it.h}" } ?: "nincs"
+        val cropSize = cropRect()?.let { "${it.w}×${it.h}" } ?: "nincs"
         box.addView(TextView(this).apply {
             setTextColor(getColor(R.color.muted))
             textSize = 13f
             setPadding(0, (10 * d).toInt(), 0, 0)
-            text = "Formátum: MP4, az eredeti kódolt képkockák másolata (újrakódolás nélkül)\n" +
-                "Forgatás: " + (if (rot == 0) "nincs" else "$rot° jobbra") + "\n" +
-                "Kivágás: $cropSize\n" +
+            text = "Formátum: MP4, az eredeti kódolt képkockák másolata" +
+                (if (join) " (csak az eltérő videók kódolódnak újra)\n" else " (újrakódolás nélkül)\n") +
+                (if (join) "" else "Forgatás: " + (if (rot == 0) "nincs" else "$rot° jobbra") + "\n" + "Kivágás: $cropSize\n") +
                 "Mentés helye: Filmek/Videovago"
         })
         AlertDialog.Builder(this)
@@ -834,7 +1137,7 @@ class EditorActivity : Activity() {
     }
 
     private fun confirmClose() {
-        if (cutter != null) return toast("Mentés folyamatban…")
+        if (exporting) return toast("Mentés folyamatban…")
         if (!edited) return finish()
         AlertDialog.Builder(this)
             .setMessage("Kilépsz a szerkesztőből? A módosítások elvesznek.")
@@ -845,14 +1148,108 @@ class EditorActivity : Activity() {
 
     // ------------------------------------------------------------------ export
 
+    /** Kept ranges split at the borders of the clips. */
+    private fun parts(): List<Part> {
+        val out = ArrayList<Part>()
+        for (k in keeps()) {
+            clips.forEachIndexed { i, c ->
+                val off = offsetOf(i)
+                val a = max(k.startUs - off, 0L)
+                val b = min(k.endUs - off, c.info.durationUs)
+                if (b - a > MIN_LEN_US / 5) out += Part(c, a, b)
+            }
+        }
+        return out
+    }
+
     private fun startExport() {
         val vi = info ?: return
-        if (cutter != null) return
-        val list = keeps()
-        if (list.isEmpty()) return toast("A teljes videót eltávolítanád – nincs mit menteni.")
+        if (exporting) return
+        if (keeps().isEmpty()) return toast("A teljes videót eltávolítanád – nincs mit menteni.")
         pause()
-        val c = LosslessCutter(this, uri, vi)
-        cutter = c
+        if (join) return startJoin()
+        val c = LosslessCutter(this, clips[0].uri, vi)
+        val list = keeps()
+        val name = editName.text.toString()
+        val keepA = keepAudio
+        val sep = multi && separateFiles
+        val rot = rotation
+        val shown = cropRect()?.takeIf { !cropFull() }
+        val crop = shown?.let { LosslessCrop.toStored(it, vi.width, vi.height, (vi.rotation + rot) % 360) }
+        runExport("Mentés újrakódolás nélkül", { c.cancelled = true }) { progress ->
+            val outs = c.export(list, rot, keepA, sep, name, crop, progress)
+            val cropShown = if (crop != null) LosslessCutter.decodesCropped(this, outs.first(), crop) else null
+            Done(outs, c.skipped, shown, cropShown, 0)
+        }
+    }
+
+    private fun startJoin() {
+        val parts = parts()
+        if (parts.isEmpty()) return toast("Nincs mit menteni.")
+        if (separateFiles) return exportSeparately(parts)
+        val plan = JoinPlan(parts)
+        if (plan.reencode.isEmpty()) return exportJoined(plan)
+        val which = plan.reencode.map { it.clip }.distinct()
+            .joinToString("\n") { "• ${it.info.name} (${plan.difference(it)})" }
+        val dlg = AlertDialog.Builder(this)
+            .setTitle(if (plan.blocked != null) "Nem fűzhető egy fájlba" else "Eltérő videók")
+            .setNegativeButton("Mégse", null)
+            .setNeutralButton("Külön fájlokba, veszteségmentesen") { _, _ -> exportSeparately(parts) }
+        if (plan.blocked != null) {
+            dlg.setMessage("${plan.blocked}\n\nEltérő videók:\n$which")
+        } else {
+            dlg.setMessage(
+                "Egy videófájlban csak azonos méretű, kodekű és forgatású részek másolhatók változatlanul. " +
+                    "Ezek eltérnek:\n$which\n\nCsak ezeket kódolja újra az app jó minőségben, a többi rész " +
+                    "veszteségmentesen másolódik.",
+            )
+            dlg.setPositiveButton("Mentés egy fájlba") { _, _ -> exportJoined(plan) }
+        }
+        dlg.show()
+    }
+
+    private fun exportJoined(plan: JoinPlan) {
+        val j = Joiner(this, plan, keepAudio)
+        val name = outputBase()
+        val n = plan.reencode.map { it.clip }.distinct().size
+        runExport(if (n == 0) "Mentés újrakódolás nélkül" else "Mentés", { j.cancelled = true }) { progress ->
+            Done(listOf(j.export(name, progress)), emptyList(), null, null, n)
+        }
+    }
+
+    private fun exportSeparately(parts: List<Part>) {
+        val name = outputBase()
+        val keepA = keepAudio
+        val total = parts.sumOf { it.lengthUs }.toFloat()
+        val cutters = parts.map { LosslessCutter(this, it.clip.uri, it.clip.info) }
+        val rots = parts.map { it.clip.rotation }
+        runExport("Mentés újrakódolás nélkül", { cutters.forEach { it.cancelled = true } }) { progress ->
+            var done = 0L
+            val outs = parts.mapIndexed { i, p ->
+                val u = cutters[i].export(
+                    listOf(Segment(p.startUs, p.endUs)), rots[i], keepA, false, "${name}_${i + 1}", null,
+                ) { f, _ -> progress((done + f * p.lengthUs) / total, "${i + 1}/${parts.size} mentése") }
+                done += p.lengthUs
+                u.first()
+            }
+            Done(outs, cutters.flatMap { it.skipped }.distinct(), null, null, 0)
+        }
+    }
+
+    private fun outputBase() = LosslessCutter.cleanName(editName.text.toString()) ?: "osszefuzve"
+
+    private class Done(
+        val outs: List<Uri>, val skipped: List<String>, val crop: PxRect?, val cropShown: Boolean?, val reencoded: Int,
+    )
+
+    /** Runs [work] in the background behind a progress dialog. */
+    private fun runExport(title: String, cancel: () -> Unit, work: ((Float, String) -> Unit) -> Done) {
+        exporting = true
+        cancelExport = cancel
+        // the preview must not hold a decoder the export may need
+        player?.release()
+        player = null
+        playerReady = false
         val d = resources.displayMetrics.density
         val bar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 1000
@@ -866,60 +1263,68 @@ class EditorActivity : Activity() {
             addView(label)
         }
         val dlg = AlertDialog.Builder(this)
-            .setTitle("Mentés újrakódolás nélkül")
+            .setTitle(title)
             .setView(box)
             .setCancelable(false)
-            .setNegativeButton("Megszakítás") { _, _ -> c.cancelled = true }
+            .setNegativeButton("Megszakítás") { _, _ -> cancel() }
             .show()
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        val name = editName.text.toString()
-        val keepA = keepAudio
-        val sep = multi && separateFiles
-        val rot = rotation
-        val shown = cropRect()
-        val crop = shown?.let { LosslessCrop.toStored(it, vi.width, vi.height, (vi.rotation + rot) % 360) }
         val t0 = System.currentTimeMillis()
         Thread {
-            var result: List<Uri> = emptyList()
+            var result: Done? = null
             var error: String? = null
-            var cancelled = false
-            var cropShown: Boolean? = null
+            var last = 0L
             try {
-                result = c.export(list, rot, keepA, sep, name, crop) { f, msg ->
-                    ui.post {
-                        bar.progress = (f * 1000).toInt()
-                        label.text = "$msg – ${(f * 100).toInt()}%"
+                result = work { f, msg ->
+                    val now = System.currentTimeMillis()
+                    if (now - last > 80) {
+                        last = now
+                        ui.post {
+                            bar.progress = (f * 1000).toInt()
+                            label.text = "$msg – ${(f * 100).toInt()}%"
+                        }
                     }
                 }
-                if (crop != null) cropShown = LosslessCutter.decodesCropped(this, result.first(), crop)
             } catch (e: LosslessCutter.Cancelled) {
-                cancelled = true
+                // result stays null
             } catch (e: Throwable) {
                 error = e.message ?: e.javaClass.simpleName
             }
             ui.post {
-                cutter = null
+                exporting = false
+                cancelExport = {}
                 window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 runCatching { dlg.dismiss() }
                 if (isDestroyed) return@post
+                preparePlayer()
+                val r = result
                 when {
-                    cancelled -> toast("Megszakítva")
+                    r != null -> showDone(r, (System.currentTimeMillis() - t0) / 1000.0)
                     error != null -> AlertDialog.Builder(this)
                         .setTitle("Hiba a mentéskor")
                         .setMessage(error)
                         .setPositiveButton("OK", null)
                         .show()
-                    else -> showDone(result, c.skipped, shown, cropShown, (System.currentTimeMillis() - t0) / 1000.0)
+                    else -> toast("Megszakítva")
                 }
             }
         }.start()
     }
 
-    private fun showDone(outs: List<Uri>, skipped: List<String>, crop: PxRect?, cropShown: Boolean?, secs: Double) {
+    private fun showDone(done: Done, secs: Double) {
+        val outs = done.outs
+        val skipped = done.skipped
+        val crop = done.crop
+        val cropShown = done.cropShown
         edited = false
         val msg = buildString {
             append(if (outs.size == 1) "A videó elkészült" else "${outs.size} videó elkészült")
-            append(String.format(Locale.US, " (%.1f mp), újrakódolás nélkül.\n\nHelye: Filmek/Videovago", secs))
+            append(String.format(Locale.US, " (%.1f mp)", secs))
+            append(
+                if (done.reencoded == 0) ", újrakódolás nélkül."
+                else ". ${done.reencoded} eltérő videót újra kellett kódolni, a többi veszteségmentes másolat.",
+            )
+            append("\n\nHelye: Filmek/Videovago")
             if (crop != null) {
                 append("\n\nFelbontás: ${crop.w}×${crop.h}. A levágott képrész rejtve a fájlban marad.")
                 if (cropShown == false) {
@@ -958,7 +1363,7 @@ class EditorActivity : Activity() {
     private fun setEnabledAll(on: Boolean) {
         val ids = intArrayOf(
             R.id.btnSetStart, R.id.btnSetEnd, R.id.btnToStart, R.id.btnPlay, R.id.btnVolume, R.id.btnRotate,
-            R.id.btnCrop,
+            R.id.btnCrop, R.id.btnClips,
             R.id.btnAdd, R.id.btnDelete, R.id.btnAudio, R.id.btnWave, R.id.btnZoomIn, R.id.btnZoomOut,
             R.id.btnSettings, R.id.btnExport, R.id.btnMore, R.id.btnInfo,
         )

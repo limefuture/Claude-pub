@@ -39,6 +39,12 @@ class VideoInfo(
     val location: Pair<Float, Float>?,
     /** The picture can be cropped by rewriting the stream header. */
     val canCrop: Boolean,
+    /** 10-bit or HDR picture: not something that can be mixed with ordinary video. */
+    val highDepth: Boolean,
+    val audioRate: Int,
+    val audioChannels: Int,
+    /** Plain AAC-LC, the kind every phone's encoder produces. */
+    val audioIsLc: Boolean,
 )
 
 /**
@@ -72,9 +78,7 @@ class LosslessCutter(
         require(segs.isNotEmpty()) { "Nincs kijelölt szakasz." }
         val total = segs.sumOf { it.endUs - it.startUs }.coerceAtLeast(1)
         val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
-        // MediaStore adds " (1)" etc. itself if the name is taken.
-        val base = outputName?.trim()?.removeSuffix(".mp4")?.replace(Regex("""[\\/:*?"<>|]"""), "_")
-            ?.takeIf { it.isNotBlank() }
+        val base = cleanName(outputName)
             ?: (info.name.substringBeforeLast('.').ifBlank { "video" } + "_vagott_" + stamp)
         val outs = mutableListOf<Uri>()
         if (separate && segs.size > 1) {
@@ -101,29 +105,7 @@ class LosslessCutter(
         keepAudio: Boolean,
         crop: PxRect?,
         progress: (Long) -> Unit,
-    ): Uri {
-        val resolver = ctx.contentResolver
-        val values = ContentValues().apply {
-            put(MediaStore.Video.Media.DISPLAY_NAME, name)
-            put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
-            put(MediaStore.Video.Media.RELATIVE_PATH, Environment.DIRECTORY_MOVIES + "/Videovago")
-            put(MediaStore.Video.Media.IS_PENDING, 1)
-        }
-        val uri = resolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)
-            ?: throw IOException("Nem sikerült létrehozni a kimeneti fájlt.")
-        try {
-            val pfd = resolver.openFileDescriptor(uri, "rw")
-                ?: throw IOException("Nem írható a kimeneti fájl.")
-            pfd.use { mux(it.fileDescriptor, segs, rotationCw, keepAudio, crop, progress) }
-            values.clear()
-            values.put(MediaStore.Video.Media.IS_PENDING, 0)
-            resolver.update(uri, values, null, null)
-            return uri
-        } catch (e: Throwable) {
-            runCatching { resolver.delete(uri, null, null) }
-            throw e
-        }
-    }
+    ): Uri = saveVideo(ctx, name) { mux(it, segs, rotationCw, keepAudio, crop, progress) }
 
     private fun mux(
         fd: FileDescriptor,
@@ -316,6 +298,45 @@ class LosslessCutter(
     }
 
     companion object {
+        fun cleanName(name: String?): String? =
+            name?.trim()?.removeSuffix(".mp4")?.replace(Regex("""[\\/:*?"<>|]"""), "_")?.takeIf { it.isNotBlank() }
+
+        /** Creates Movies/Videovago/[name] and lets [write] fill it; nothing is left behind on failure. */
+        fun saveVideo(ctx: Context, name: String, write: (FileDescriptor) -> Unit): Uri {
+            val resolver = ctx.contentResolver
+            // MediaStore adds " (1)" etc. itself if the name is taken.
+            val values = ContentValues().apply {
+                put(MediaStore.Video.Media.DISPLAY_NAME, name)
+                put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+                put(MediaStore.Video.Media.RELATIVE_PATH, Environment.DIRECTORY_MOVIES + "/Videovago")
+                put(MediaStore.Video.Media.IS_PENDING, 1)
+            }
+            val uri = resolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)
+                ?: throw IOException("Nem sikerült létrehozni a kimeneti fájlt.")
+            try {
+                val pfd = resolver.openFileDescriptor(uri, "rw")
+                    ?: throw IOException("Nem írható a kimeneti fájl.")
+                pfd.use { write(it.fileDescriptor) }
+                values.clear()
+                values.put(MediaStore.Video.Media.IS_PENDING, 0)
+                resolver.update(uri, values, null, null)
+                return uri
+            } catch (e: Throwable) {
+                runCatching { resolver.delete(uri, null, null) }
+                throw e
+            }
+        }
+
+        /** Codec config buffers of a track, joined. */
+        fun configOf(f: MediaFormat): ByteArray {
+            var out = ByteArray(0)
+            for (k in listOf("csd-0", "csd-1")) {
+                val b = if (f.containsKey(k)) f.getByteBuffer(k) ?: continue else continue
+                out += ByteArray(b.remaining()).also { b.duplicate().get(it) }
+            }
+            return out
+        }
+
         /** Reads stream info and every keyframe position (from the sample table, no decoding). */
         fun probe(ctx: Context, uri: Uri): VideoInfo {
             var name = uri.lastPathSegment ?: "video"
@@ -392,6 +413,14 @@ class LosslessCutter(
                     w >= width && h >= height
                 }.getOrDefault(false)
 
+                val transfer = if (vf.containsKey(MediaFormat.KEY_COLOR_TRANSFER)) vf.getInteger(MediaFormat.KEY_COLOR_TRANSFER) else 0
+                val highDepth = transfer == MediaFormat.COLOR_TRANSFER_HLG || transfer == MediaFormat.COLOR_TRANSFER_ST2084 ||
+                    LosslessCrop.supports(mime) &&
+                    runCatching { LosslessCrop.isHighBitDepth(mime, configOf(vf)) }.getOrDefault(false)
+                fun audioInt(k: String) = if (af != null && af.containsKey(k)) af.getInteger(k) else 0
+                val audioLc = af != null && af.getString(MediaFormat.KEY_MIME) == MediaFormat.MIMETYPE_AUDIO_AAC &&
+                    configOf(af).firstOrNull()?.let { (it.toInt() and 0xff) shr 3 == 2 } == true
+
                 return VideoInfo(
                     name = name,
                     sizeBytes = size,
@@ -407,6 +436,10 @@ class LosslessCutter(
                     keyframes = keys.sorted().toLongArray(),
                     location = location,
                     canCrop = canCrop,
+                    highDepth = highDepth,
+                    audioRate = audioInt(MediaFormat.KEY_SAMPLE_RATE),
+                    audioChannels = audioInt(MediaFormat.KEY_CHANNEL_COUNT),
+                    audioIsLc = audioLc,
                 )
             } finally {
                 ex.release()

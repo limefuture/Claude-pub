@@ -100,7 +100,8 @@
         <ImageButton android:id="@+id/btnPlay" style="@style/IconBtn" android:layout_width="0dp" android:layout_weight="1" android:contentDescription="Lejátszás" android:src="@drawable/ic_play" />
         <ImageButton android:id="@+id/btnVolume" style="@style/IconBtn" android:layout_width="0dp" android:layout_weight="1" android:contentDescription="Előnézet hangja" android:src="@drawable/ic_volume" />
         <ImageButton android:id="@+id/btnRotate" style="@style/IconBtn" android:layout_width="0dp" android:layout_weight="1" android:contentDescription="Forgatás 90°-kal" android:src="@drawable/ic_rotate" />
-        <ImageButton android:id="@+id/btnCrop" style="@style/IconBtn" android:layout_width="0dp" android:layout_weight="1" android:contentDescription="Kivágás álló 9:16 formátumra" android:src="@drawable/ic_crop" />
+        <ImageButton android:id="@+id/btnCrop" style="@style/IconBtn" android:layout_width="0dp" android:layout_weight="1" android:contentDescription="Képrész kivágása" android:src="@drawable/ic_crop" />
+        <ImageButton android:id="@+id/btnClips" style="@style/IconBtn" android:layout_width="0dp" android:layout_weight="1" android:contentDescription="Videók sorrendje" android:src="@drawable/ic_clips" android:visibility="gone" />
     </LinearLayout>
 
     <View

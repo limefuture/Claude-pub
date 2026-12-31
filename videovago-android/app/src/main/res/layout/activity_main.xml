@@ -61,14 +61,57 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="6dp"
                 android:gravity="center"
-                android:text="Veszteségmentes vágás és forgatás.\nA videót az app nem kódolja újra, az eredeti minőség megmarad – 4K 60 fps-nél is."
+                android:text="Veszteségmentes vágás, kivágás és forgatás.\nA videót az app nem kódolja újra, az eredeti minőség megmarad – 4K 60 fps-nél is."
                 android:textColor="@color/muted"
                 android:textSize="14sp" />
+
+            <LinearLayout
+                android:id="@+id/tileJoin"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="28dp"
+                android:background="@drawable/bg_card"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:padding="16dp">
+
+                <ImageView
+                    android:layout_width="32dp"
+                    android:layout_height="32dp"
+                    android:importantForAccessibility="no"
+                    android:src="@drawable/ic_clips"
+                    android:tint="@color/teal" />
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="16dp"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Videók összefűzése"
+                        android:textColor="@color/text"
+                        android:textSize="17sp" />
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="2dp"
+                        android:text="Több videó egymás után, a felesleges részek kivágásával"
+                        android:textColor="@color/muted"
+                        android:textSize="14sp" />
+                </LinearLayout>
+            </LinearLayout>
 
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="40dp"
+                android:layout_marginTop="32dp"
                 android:text="Tipp: a Galériában egy videónál a Megosztás → Videóvágó is megnyitja.\nA kész videók a Filmek/Videovago mappába kerülnek."
                 android:textColor="@color/muted"
                 android:textSize="13sp" />

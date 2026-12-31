@@ -44,6 +44,9 @@ class FilmstripView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet?
         set(v) { field = v; invalidate() }
     var segments: List<Segment> = emptyList()
         set(v) { field = v; invalidate() }
+    /** Where one video ends and the next begins. */
+    var borders: LongArray = LongArray(0)
+        set(v) { field = v; invalidate() }
     var selected = -1
         set(v) { field = v; invalidate() }
     var waveform: FloatArray? = null
@@ -200,6 +203,14 @@ class FilmstripView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet?
                 pFill.color = if (i == selected) 0x8CC62828.toInt() else 0x66C62828
                 c.drawRect(tToX(s.startUs), 0f, tToX(s.endUs), sh, pFill)
             }
+        }
+
+        for (b in borders) {
+            val x = tToX(b)
+            pFill.color = 0x99000000.toInt()
+            c.drawRect(x - 2.5f * d, 0f, x + 2.5f * d, sh, pFill)
+            pFill.color = 0xFFFFFFFF.toInt()
+            c.drawRect(x - 1.5f * d, 0f, x + 1.5f * d, sh, pFill)
         }
 
         // playhead

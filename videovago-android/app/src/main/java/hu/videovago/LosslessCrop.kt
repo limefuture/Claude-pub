@@ -25,13 +25,17 @@ object LosslessCrop {
 
     /**
      * Largest [ratioW]:[ratioH] rectangle inside a [w]x[h] picture, centred on the given
-     * fractions as far as it fits. Everything is even, as 4:2:0 video needs it.
+     * fractions as far as it fits, shrunk by [scale]. Everything is even, as 4:2:0 video needs it.
      */
-    fun fit(w: Int, h: Int, ratioW: Int, ratioH: Int, cx: Float, cy: Float): PxRect {
+    fun fit(w: Int, h: Int, ratioW: Int, ratioH: Int, cx: Float, cy: Float, scale: Float = 1f): PxRect {
         var cw = w
         var ch = h
         if (w.toLong() * ratioH > h.toLong() * ratioW) cw = min(w, even(h * ratioW.toDouble() / ratioH))
         else ch = min(h, even(w * ratioH.toDouble() / ratioW))
+        if (scale < 1f) {
+            cw = max(2, even(cw * scale.toDouble()))
+            ch = max(2, even(ch * scale.toDouble()))
+        }
         val x = even((cx * w - cw / 2f).toDouble()).coerceIn(0, max(0, w - cw))
         val y = even((cy * h - ch / 2f).toDouble()).coerceIn(0, max(0, h - ch))
         return PxRect(x, y, cw, ch)
@@ -58,6 +62,32 @@ object LosslessCrop {
             if (n.isSps) return parse(mime, unescape(annexB, n.start, n.end)).let { it.outW to it.outH }
         }
         return null
+    }
+
+    /** Whether the stream uses more than 8 bits per sample (Main10, High10 and above). */
+    fun isHighBitDepth(mime: String, annexB: ByteArray): Boolean {
+        val n = headerNals(mime, annexB, annexB.size).firstOrNull { it.isSps } ?: return false
+        val b = unescape(annexB, n.start, minOf(n.end, n.start + 8))
+        return if (mime == HEVC) (b[3].toInt() and 31) >= 2 else (b[1].toInt() and 0xff) in intArrayOf(110, 122, 244)
+    }
+
+    /**
+     * Puts [headers] (parameter sets) in front of a sample's picture data. An access unit
+     * delimiter, if there is one, has to stay first.
+     */
+    fun withHeaders(mime: String, sample: ByteArray, headers: ByteArray): ByteArray {
+        var at = 0
+        val first = headerNals(mime, sample, sample.size).firstOrNull()
+        if (first != null) {
+            val head = sample[first.start].toInt() and 0xff
+            val isDelimiter = if (mime == HEVC) ((head shr 1) and 63) == 35 else (head and 31) == 9
+            if (isDelimiter) at = first.end
+        }
+        val out = ByteArrayOutputStream(sample.size + headers.size)
+        out.write(sample, 0, at)
+        out.write(headers)
+        out.write(sample, at, sample.size - at)
+        return out.toByteArray()
     }
 
     /** True if there is a sequence header before the picture data. */
