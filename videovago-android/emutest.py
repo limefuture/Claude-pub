@@ -73,7 +73,7 @@ def show(f,name,multi='true'):
 for hv in(0,1):
     n='h265' if hv else 'h264'; src='b0.mp4' if hv else 'a.mp4'
     for l in(0,578,1312):
-        bsf=f'hevc_metadata=crop_left={l}:crop_right={1312-l}:crop_top=0:crop_bottom=0' if hv else f'h264_metadata=crop_left={l}:crop_right={1312-l}:crop_top=0:crop_bottom=8'
+        bsf=f'hevc_mp4toannexb,hevc_metadata=crop_left={l}:crop_right={1312-l}:crop_top=0:crop_bottom=0' if hv else f'h264_mp4toannexb,h264_metadata=crop_left={l}:crop_right={1312-l}:crop_top=0:crop_bottom=8'
         sh(f'ffmpeg -y -v error -i {src} -map 0:v -c copy -bsf:v {bsf} t.{n}; ffmpeg -y -v error -r 30 -i t.{n} -c copy -tag:v {"hvc1" if hv else "avc1"} r.mp4')
         print(sh('ffprobe -v error -show_entries stream=width,height -of csv r.mp4').strip()); show('r.mp4',f'ref-{n}-{l}')
 show('a.mp4','full'); b=dump()['overlay'][1]; pinch(b); shot('z1')
