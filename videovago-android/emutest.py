@@ -28,7 +28,7 @@ A('wm size 1080x2280; wm density 480; settings put global window_animation_scale
 print(sh('adb install -r videovago-android/app/build/outputs/apk/release/app-release.apk'))
 SRC="-f lavfi -i testsrc2=s=1920x1080:r=30:d=8 -f lavfi -i sine=d=8 -c:a aac -pix_fmt yuv420p -preset veryfast"
 sh(f'ffmpeg -y -v error {SRC} -c:v libx264 -g 30 a.mp4')
-sh('ffmpeg -y -v error -f lavfi -i testsrc2=s=1920x1080:r=30:d=8 -f lavfi -i sine=d=8 -c:a aac -pix_fmt yuv420p -preset ultrafast -c:v libx265 -tag:v hvc1 -x265-params keyint=30:log-level=error b0.mp4')
+sh('ffmpeg -y -v error -f lavfi -i testsrc2=s=1920x1080:r=30:d=8 -f lavfi -i sine=d=8 -c:a aac -pix_fmt yuv420p -preset ultrafast -c:v libx265 -tag:v hvc1 -x265-params keyint=30:open-gop=0:log-level=error b0.mp4')
 sh('ffmpeg -y -v error -display_rotation:v:0 270 -i b0.mp4 -c copy b.mp4')
 uid=A('stat -c %u /data/data/hu.videovago').strip()
 A('mkdir -p /data/data/hu.videovago/files')
@@ -47,9 +47,10 @@ def vcl(f):
 def pinch(b):
     dev=None
     for blk in A('getevent -lp').split('add device')[1:]:
-        if 'ABS_MT_POSITION_X' in blk and 'ABS_MT_SLOT' in blk:
+        if 'multi_touch_1"' in blk:
             dev=re.search(r'/dev/input/event\d+',blk)[0]; m=int(re.search(r'POSITION_X.*?max (\d+)',blk)[1]); my=int(re.search(r'POSITION_Y.*?max (\d+)',blk)[1]); break
-    if not dev: print('no touch dev'); return
+    print('touch',dev,A('getevent -lp | grep name'))
+    if not dev: return
     cx=(b[0]+b[2])/2; cy=(b[1]+b[3])/2; L=[]
     e=lambda t,c,v:L.append(f'sendevent {dev} {t} {c} {v}')
     X=lambda x:int(x/1080*m); Y=lambda y:int(y/2280*my)
@@ -88,6 +89,7 @@ for f,rot in(('a',0),('b',1)):
     print(sh(f'ffprobe -v error -show_entries stream=codec_name,width,height,nb_frames,duration:stream_side_data=rotation -of compact {o}'))
     w,h=map(int,sh(f'ffprobe -v error -select_streams v -show_entries stream=width,height -of csv=p=0 {o}').strip().split(',')[:2])
     S,T=vcl(f+'.mp4'),vcl(o); i=S.index(T[0]) if T[0] in S else -1
+    it=iter(S); print('in order, all from source:',all(x in it for x in T))
     print('CODED PICTURES IDENTICAL:', i>=0 and S[i:i+len(T)]==T,'from',i,'count',len(T),'of',len(S))
     raw=lambda p,ww:sh(f'ffmpeg -v error -flags unaligned -noautorotate -i {p} -map 0:v -frames:v 1 -vf "{ww}format=gray" -f rawvideo -',b=True)
     # locate the crop: first frame against source frame i
@@ -102,4 +104,7 @@ for f,rot in(('a',0),('b',1)):
         g=md5(o,'null'); s=md5(f+'.mp4',f'crop={w}:{h}:{hit[0]}:{hit[1]}:exact=1')
         print('DECODED FRAMES IDENTICAL:',g==s[fr:fr+len(g)],len(g))
     # does the phone's own decoder/thumbnailer see the crop?
+    if f=='a': tap(d,'btnClose')
+    A('am force-stop hu.videovago'); sh(f'adb push {o} /data/data/hu.videovago/files/o.mp4'); A(f'chown {uid}:{uid} /data/data/hu.videovago/files/o.mp4; restorecon -R /data/data/hu.videovago/files; am start -W -n hu.videovago/.EditorActivity -d file:///data/data/hu.videovago/files/o.mp4 --ez multi true'); time.sleep(5); shot(f+'-reopened')
+    pinch(dump()['overlay'][1]); shot(f+'-reopened-pinch')
     print('CRASHES:',A('logcat -d -b crash')[-1500:])
