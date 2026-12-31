@@ -19,6 +19,11 @@
             android:layout_height="match_parent"
             android:layout_gravity="center" />
 
+        <hu.videovago.PreviewOverlayView
+            android:id="@+id/overlay"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent" />
+
         <TextView
             android:id="@+id/txtLoading"
             android:layout_width="match_parent"
@@ -95,6 +100,7 @@
         <ImageButton android:id="@+id/btnPlay" style="@style/IconBtn" android:layout_width="0dp" android:layout_weight="1" android:contentDescription="Lejátszás" android:src="@drawable/ic_play" />
         <ImageButton android:id="@+id/btnVolume" style="@style/IconBtn" android:layout_width="0dp" android:layout_weight="1" android:contentDescription="Előnézet hangja" android:src="@drawable/ic_volume" />
         <ImageButton android:id="@+id/btnRotate" style="@style/IconBtn" android:layout_width="0dp" android:layout_weight="1" android:contentDescription="Forgatás 90°-kal" android:src="@drawable/ic_rotate" />
+        <ImageButton android:id="@+id/btnCrop" style="@style/IconBtn" android:layout_width="0dp" android:layout_weight="1" android:contentDescription="Kivágás álló 9:16 formátumra" android:src="@drawable/ic_crop" />
     </LinearLayout>
 
     <View
@@ -166,20 +172,24 @@
         <ImageButton android:id="@+id/btnStartPrev" style="@style/IconBtn" android:layout_width="40dp" android:layout_height="40dp" android:padding="8dp" android:contentDescription="Kezdet vissza" android:src="@drawable/ic_chevron_left" />
         <ImageButton android:id="@+id/btnStartNext" style="@style/IconBtn" android:layout_width="40dp" android:layout_height="40dp" android:padding="8dp" android:contentDescription="Kezdet előre" android:src="@drawable/ic_chevron_right" />
 
-        <TextView
-            android:id="@+id/txtTotal"
-            style="@style/TimeText"
+        <View
             android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:gravity="center"
-            android:maxLines="1"
-            android:text="Összesen: 0:00.0" />
+            android:layout_height="1dp"
+            android:layout_weight="1" />
 
         <ImageButton android:id="@+id/btnEndPrev" style="@style/IconBtn" android:layout_width="40dp" android:layout_height="40dp" android:padding="8dp" android:contentDescription="Vég vissza" android:src="@drawable/ic_chevron_left" />
         <ImageButton android:id="@+id/btnEndNext" style="@style/IconBtn" android:layout_width="40dp" android:layout_height="40dp" android:padding="8dp" android:contentDescription="Vég előre" android:src="@drawable/ic_chevron_right" />
         <TextView android:id="@+id/txtEnd" style="@style/TimeText" android:layout_width="wrap_content" android:layout_height="wrap_content" android:gravity="end" android:minWidth="58dp" android:text="--:--" />
     </LinearLayout>
+
+    <!-- own row: next to the buttons it does not fit on narrower phones -->
+    <TextView
+        android:id="@+id/txtTotal"
+        style="@style/TimeText"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center"
+        android:text="Összesen: 0:00.00" />
 
     <!-- output settings -->
     <FrameLayout

@@ -37,12 +37,14 @@ class VideoInfo(
     val audioTrack: Int,
     val keyframes: LongArray,
     val location: Pair<Float, Float>?,
+    /** The picture can be cropped by rewriting the stream header. */
+    val canCrop: Boolean,
 )
 
 /**
  * Cuts and rotates without re-encoding: compressed samples are copied from
  * MediaExtractor straight into MediaMuxer, rotation goes into the MP4
- * display matrix (setOrientationHint).
+ * display matrix (setOrientationHint), cropping into the stream header (LosslessCrop).
  */
 class LosslessCutter(
     private val ctx: Context,
@@ -63,6 +65,7 @@ class LosslessCutter(
         keepAudio: Boolean,
         separate: Boolean,
         outputName: String? = null,
+        crop: PxRect? = null,       // in stored (unrotated) pixels
         onProgress: (Float, String) -> Unit,
     ): List<Uri> {
         val segs = segments.filter { it.endUs - it.startUs > 1_000 }.sortedBy { it.startUs }
@@ -78,13 +81,13 @@ class LosslessCutter(
             var done = 0L
             segs.forEachIndexed { i, s ->
                 val label = "Szakasz ${i + 1}/${segs.size} mentése"
-                outs += writeFile("${base}_${i + 1}.mp4", listOf(s), rotationCw, keepAudio) { us ->
+                outs += writeFile("${base}_${i + 1}.mp4", listOf(s), rotationCw, keepAudio, crop) { us ->
                     onProgress((done + us).toFloat() / total, label)
                 }
                 done += s.endUs - s.startUs
             }
         } else {
-            outs += writeFile("$base.mp4", segs, rotationCw, keepAudio) { us ->
+            outs += writeFile("$base.mp4", segs, rotationCw, keepAudio, crop) { us ->
                 onProgress(us.toFloat() / total, "Mentés")
             }
         }
@@ -110,7 +113,7 @@ class LosslessCutter(
         try {
             val pfd = resolver.openFileDescriptor(uri, "rw")
                 ?: throw IOException("Nem írható a kimeneti fájl.")
-            pfd.use { mux(it.fileDescriptor, segs, rotationCw, keepAudio, progress) }
+            pfd.use { mux(it.fileDescriptor, segs, rotationCw, keepAudio, crop, progress) }
             values.clear()
             values.put(MediaStore.Video.Media.IS_PENDING, 0)
             resolver.update(uri, values, null, null)
@@ -140,6 +143,7 @@ class LosslessCutter(
             val vFmt = vEx.getTrackFormat(info.videoTrack)
             // Rotation is set once, explicitly, below.
             if (vFmt.containsKey(MediaFormat.KEY_ROTATION)) vFmt.removeKey(MediaFormat.KEY_ROTATION)
+            if (crop != null) cropFormat(vFmt, crop)
             m.setOrientationHint(((info.rotation + rotationCw) % 360 + 360) % 360)
             info.location?.let { (lat, lon) -> runCatching { m.setLocation(lat, lon) } }
             val outV = try {
@@ -215,7 +219,7 @@ class LosslessCutter(
                     if (!vDone && vt <= at) {
                         // Frames shown before the keyframe (open-GOP leading pictures) can't be decoded: skip.
                         if (vt >= baseUs) {
-                            buf = copySample(vEx, m, outV, buf, bi, vt - baseUs + accUs)
+                            buf = copySample(vEx, m, outV, buf, bi, vt - baseUs + accUs, crop)
                             vEnd = max(vEnd, vt - baseUs + frameUs)
                             val now = System.nanoTime()
                             if (now - lastProgress > 80_000_000L) {
@@ -253,6 +257,22 @@ class LosslessCutter(
         }
     }
 
+    /** Puts the crop into the codec config and the container's frame size. */
+    private fun cropFormat(f: MediaFormat, crop: PxRect) {
+        val csd = f.getByteBuffer("csd-0") ?: throw IOException("A videó fejléce nem olvasható, nem vágható ki belőle.")
+        val bytes = ByteArray(csd.remaining()).also { csd.duplicate().get(it) }
+        val cropped = LosslessCrop.rewrite(info.videoMime, bytes, crop)
+        check(LosslessCrop.sizeOf(info.videoMime, cropped) == crop.w to crop.h) { "A kivágás nem sikerült." }
+        f.setByteBuffer("csd-0", ByteBuffer.wrap(cropped))
+        f.setInteger(MediaFormat.KEY_WIDTH, crop.w)
+        f.setInteger(MediaFormat.KEY_HEIGHT, crop.h)
+        // leftovers that would still describe the uncropped picture
+        for (k in listOf("csd-avc", "csd-hevc", "display-width", "display-height",
+            "crop-left", "crop-top", "crop-right", "crop-bottom")) {
+            if (f.containsKey(k)) f.removeKey(k)
+        }
+    }
+
     private fun copySample(
         ex: MediaExtractor,
         muxer: MediaMuxer,
@@ -260,13 +280,27 @@ class LosslessCutter(
         buf0: ByteBuffer,
         bi: MediaCodec.BufferInfo,
         ptsUs: Long,
+        crop: PxRect? = null,
     ): ByteBuffer {
         var buf = buf0
         val need = ex.sampleSize
         if (need > buf.capacity()) buf = ByteBuffer.allocateDirect((need * 1.25).toInt())
         buf.clear()
-        val size = ex.readSampleData(buf, 0)
+        var size = ex.readSampleData(buf, 0)
         if (size < 0) return buf
+        // Some recorders repeat the sequence header inside the stream: crop those as well.
+        val raw = buf
+        if (crop != null && LosslessCrop.hasSps(info.videoMime, size) { raw.get(it) }) {
+            val bytes = ByteArray(size)
+            buf.position(0)
+            buf.get(bytes)
+            val cropped = LosslessCrop.rewrite(info.videoMime, bytes, crop)
+            size = cropped.size
+            if (size > buf.capacity()) buf = ByteBuffer.allocateDirect(size * 2)
+            buf.clear()
+            buf.put(cropped)
+            buf.position(0)
+        }
         var flags = 0
         if (ex.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0) flags = flags or MediaCodec.BUFFER_FLAG_KEY_FRAME
         bi.set(0, size, ptsUs, flags)
@@ -346,20 +380,31 @@ class LosslessCutter(
                 }
                 if (fps <= 1 && durationUs > 0) fps = count * 1_000_000.0 / durationUs
 
+                val mime = vf.getString(MediaFormat.KEY_MIME) ?: "?"
+                val width = vf.getInteger(MediaFormat.KEY_WIDTH)
+                val height = vf.getInteger(MediaFormat.KEY_HEIGHT)
+                val canCrop = LosslessCrop.supports(mime) && runCatching {
+                    val csd = vf.getByteBuffer("csd-0")!!
+                    val bytes = ByteArray(csd.remaining()).also { csd.duplicate().get(it) }
+                    val (w, h) = LosslessCrop.sizeOf(mime, bytes)!!
+                    w >= width && h >= height
+                }.getOrDefault(false)
+
                 return VideoInfo(
                     name = name,
                     sizeBytes = size,
                     durationUs = durationUs,
-                    width = vf.getInteger(MediaFormat.KEY_WIDTH),
-                    height = vf.getInteger(MediaFormat.KEY_HEIGHT),
+                    width = width,
+                    height = height,
                     rotation = ((rotation % 360) + 360) % 360,
                     fps = fps,
-                    videoMime = vf.getString(MediaFormat.KEY_MIME) ?: "?",
+                    videoMime = mime,
                     audioMime = af?.getString(MediaFormat.KEY_MIME),
                     videoTrack = vt,
                     audioTrack = at,
                     keyframes = keys.sorted().toLongArray(),
                     location = location,
+                    canCrop = canCrop,
                 )
             } finally {
                 ex.release()

@@ -1,7 +1,7 @@
 # Videóvágó Androidra – veszteségmentes
 
 Az asztali [Videóvágó](../videovago/README.md) natív Android változata. Ugyanazt tudja:
-**újrakódolás nélkül** vág és forgat, akár 4K 60 fps-es HEVC/H.264 felvételt is, internet
+**újrakódolás nélkül** vág, forgat és álló formátumra kivág, akár 4K 60 fps-es HEVC/H.264 felvételt is, internet
 nélkül. Az eredeti képkockák bitre változatlanul kerülnek át az új fájlba.
 
 Android 10 vagy újabb kell hozzá. Engedélyt nem kér, külső könyvtárat nem használ (az APK kb. 1-2 MB).
@@ -26,11 +26,14 @@ Az újabb buildek ugyanazzal a kulccsal vannak aláírva, így a régi fölé te
    - Fent a videó, alatta a **csúszka** (a törölt részek halványabbak, a határokat kis jelek mutatják).
    - `{` / `}`: a kijelölt rész eleje/vége a lejátszófej helyére kerül. `|◀` a rész elejére ugrik,
      a hangszóró az előnézet hangját némítja, a forgatás gomb 90°-ot fordít (hosszan nyomva visszaállítja).
+   - **Nagyítás**: a videó két ujjal nagyítható és mozgatható, dupla koppintásra visszaáll.
+   - **Kivágás** gomb: álló 9:16 keret kerül a videóra, ezt egy ujjal húzhatod a megtartandó részre.
    - **Képsáv**: a videó bélyegképei a hang hullámformájával. Több vágás módban a törölt részek pirosak,
      a kijelöltnek húzható fogantyúi vannak; a koppintás kijelöl. Két ujjal vagy a nagyítókkal nagyítható.
    - A fejléc gombjai: `+` új rész, kuka (törlés), áthúzott hangszóró (a kimenet hang nélkül),
      hullámforma be/ki, nagyítás.
-   - Alatta a kijelölt rész eleje és vége a `<` `>` finomhangoló gombokkal, középen a kész videó hossza.
+   - Alatta a kijelölt rész eleje és vége a `<` `>` léptető gombokkal (mindkét szélen
+     kulcskockánként lépnek), alatta középen a kész videó hossza.
    - **Kimeneti beállítások**: a fájlnév, a beállítás ikonnal a hang és a külön fájlokba mentés.
    - Lent: ✕ kilépés, ⋮ (eredmény előnézete, videó adatai, súgó), ✓ **mentés**.
 3. A kész MP4 a **Filmek/Videovago** mappába kerül, a végén le is játszhatod vagy megoszthatod.
@@ -42,10 +45,13 @@ Az újabb buildek ugyanazzal a kulccsal vannak aláírva, így a régi fölé te
   csinál). Ezért gyors: a sebességet csak a tároló írási sebessége korlátozza.
 - **Kulcskockák:** a megtartott rész csak kulcskockánál kezdődhet. Az app beolvassa a
   kulcskockák helyét, és ezeket a széleket (Vágás módban a kezdet, Több vágás módban a törölt rész
-  vége) a megelőző kulcskockára igazítja, így semmi nem vész el, amit meg akartál tartani. Ezeknél a
-  széleknél a `<` `>` kulcskockánként lép, a többinél képkockánként.
+  vége) a megelőző kulcskockára igazítja, így semmi nem vész el, amit meg akartál tartani. A másik
+  szél húzással vagy a `{` `}` gombokkal bármelyik képkockára állítható.
 - **Forgatás:** az MP4 megjelenítési mátrixába kerül (`setOrientationHint`), a képpontok
   változatlanok. A telefonok, a VLC, a böngészők és a vágóprogramok figyelembe veszik.
+- **Kivágás:** a H.264 és HEVC videók fejlécében (SPS) van egy vágóablak, a lejátszó csak az abba
+  eső képrészt adja ki. Az app ezt írja át, így a kész videó tényleges felbontása a kivágott részé
+  (4K-ból 1216×2160, Full HD-ból 608×1080), a kódolt képkockák pedig változatlanok.
 - **Előnézet:** a telefon hardveres dekóderével megy, így a 4K 60 fps is folyamatos.
 
 ## Korlátok
@@ -56,6 +62,9 @@ Az újabb buildek ugyanazzal a kulccsal vannak aláírva, így a régi fölé te
   jelzi.
 - Egy videó- és egy hangsávot visz át (a telefonos felvételekben ennyi van). A feliratok és a
   további hangsávok kimaradnak.
+- Kivágni csak H.264 és HEVC videóból lehet. A levágott képrész rejtve a fájlban marad: a fájl nem
+  lesz kisebb, és megfelelő programmal a teljes kép visszanyerhető. Előfordulhat olyan lejátszó vagy
+  szerkesztő, amely a vágóablakot figyelmen kívül hagyja.
 - Exportálás közben az app ébren tartja a képernyőt. Ha bezárod az appot, az exportálás
   megszakad.
 

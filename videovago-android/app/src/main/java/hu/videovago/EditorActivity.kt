@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
 import android.content.res.ColorStateList
+import android.graphics.RectF
 import android.graphics.SurfaceTexture
 import android.media.MediaPlayer
 import android.net.Uri
@@ -33,6 +34,7 @@ class EditorActivity : Activity() {
     companion object {
         const val EXTRA_MULTI = "multi"
         private const val MIN_LEN_US = 50_000L
+        private const val MAX_ZOOM = 10f
 
         /** 0:05.52 – short time format of the editor. */
         fun t(us: Long): String {
@@ -49,6 +51,7 @@ class EditorActivity : Activity() {
     // views
     private lateinit var texture: TextureView
     private lateinit var videoBox: FrameLayout
+    private lateinit var overlay: PreviewOverlayView
     private lateinit var txtLoading: TextView
     private lateinit var rotBadge: TextView
     private lateinit var txtPos: TextView
@@ -63,6 +66,7 @@ class EditorActivity : Activity() {
     private lateinit var btnPlay: ImageButton
     private lateinit var btnVolume: ImageButton
     private lateinit var btnRotate: ImageButton
+    private lateinit var btnCrop: ImageButton
     private lateinit var btnAdd: ImageButton
     private lateinit var btnDelete: ImageButton
     private lateinit var btnAudio: ImageButton
@@ -82,6 +86,12 @@ class EditorActivity : Activity() {
     private var surface: Surface? = null
     private var posUs = 0L
     private var rotation = 0
+    private var zoom = 1f                            // preview zoom and pan, display only
+    private var panX = 0f
+    private var panY = 0f
+    private var cropOn = false                       // portrait 9:16 crop
+    private var cropX = 0.5f                         // its centre, as a fraction of the finished picture
+    private var cropY = 0.5f
     private var previewMuted = false
     private var keepAudio = true
     private var showWave = true
@@ -121,6 +131,7 @@ class EditorActivity : Activity() {
 
         texture = findViewById(R.id.texture)
         videoBox = findViewById(R.id.videoBox)
+        overlay = findViewById(R.id.overlay)
         txtLoading = findViewById(R.id.txtLoading)
         rotBadge = findViewById(R.id.rotBadge)
         txtPos = findViewById(R.id.txtPos)
@@ -135,6 +146,7 @@ class EditorActivity : Activity() {
         btnPlay = findViewById(R.id.btnPlay)
         btnVolume = findViewById(R.id.btnVolume)
         btnRotate = findViewById(R.id.btnRotate)
+        btnCrop = findViewById(R.id.btnCrop)
         btnAdd = findViewById(R.id.btnAdd)
         btnDelete = findViewById(R.id.btnDelete)
         btnAudio = findViewById(R.id.btnAudio)
@@ -179,6 +191,11 @@ class EditorActivity : Activity() {
         }
         btnRotate.setOnClickListener { setRotation(rotation + 90) }
         btnRotate.setOnLongClickListener { setRotation(0); toast("Forgatás visszaállítva"); true }
+
+        btnCrop.setOnClickListener { toggleCrop() }
+        overlay.onPinch = ::pinch
+        overlay.onDrag = ::dragPreview
+        overlay.onReset = ::resetZoom
 
         findViewById<View>(R.id.btnInfo).setOnClickListener { showHelp() }
         btnAdd.setOnClickListener { addSegment() }
@@ -506,33 +523,22 @@ class EditorActivity : Activity() {
         refreshSegments()
     }
 
-    /**
-     * < > buttons. Edges where kept video starts jump keyframe to keyframe,
-     * the others move one frame.
-     */
+    /** < > buttons: both edges jump keyframe to keyframe, whichever side they are on. */
     private fun nudge(start: Boolean, forward: Boolean) {
         val s = currentSegment() ?: return
         val edge = if (start) s.startUs else s.endUs
-        val keyEdge = (start && !multi) || (!start && multi)
-        val target = if (keyEdge) {
+        val (lo, hi) = if (multi) neighbours(selected) else 0L to dur
+        val target = (
             if (forward) LosslessCutter.nextKey(keys, edge, dur)
-            else LosslessCutter.prevKey(keys, edge, strict = true)
-        } else {
-            edge + if (forward) frameUs else -frameUs
-        }
-        // apply without re-snapping (already on a keyframe or deliberately frame-exact)
+            else LosslessCutter.prevKey(keys, edge, strict = true).let { if (it < edge) it else lo }
+            ).coerceIn(lo, hi)
+        // never push an edge through the other one
+        val fits = if (start) target <= s.endUs - MIN_LEN_US else target >= s.startUs + MIN_LEN_US
+        if (!fits || target == edge) return toast("Ebben az irányban nincs több lépés.")
         edited = true
-        if (!multi) {
-            if (start) keep.startUs = target.coerceIn(0L, keep.endUs - MIN_LEN_US)
-            else keep.endUs = target.coerceIn(keep.startUs + MIN_LEN_US, dur)
-        } else {
-            val (lo, hi) = neighbours(selected)
-            if (start) s.startUs = target.coerceIn(lo, s.endUs - MIN_LEN_US)
-            else s.endUs = target.coerceIn(s.startUs + MIN_LEN_US, hi)
-        }
-        val shown = if (start) s.startUs else s.endUs
-        strip.reveal(shown)
-        seekTo(shown, true)
+        if (start) s.startUs = target else s.endUs = target
+        strip.reveal(target)
+        seekTo(target, true)
         refreshSegments()
     }
 
@@ -558,6 +564,7 @@ class EditorActivity : Activity() {
         setIconEnabled(btnZoomIn, strip.zoom < 399f)
         tint(btnAudio, if (!keepAudio) R.color.teal else R.color.muted)
         tint(btnWave, if (showWave) R.color.teal else R.color.muted)
+        tint(btnCrop, if (cropOn) R.color.teal else R.color.text)
         tint(btnRotate, if (rotation != 0) R.color.teal else R.color.text)
     }
 
@@ -573,12 +580,29 @@ class EditorActivity : Activity() {
     // ------------------------------------------------------------------ rotation
 
     private fun setRotation(r: Int) {
-        rotation = ((r % 360) + 360) % 360
+        val target = ((r % 360) + 360) % 360
+        // the crop frame stays on the same part of the picture
+        repeat(((target - rotation + 360) % 360) / 90) {
+            val x = cropX
+            cropX = 1 - cropY
+            cropY = x
+        }
+        rotation = target
         edited = true
         rotBadge.visibility = if (rotation != 0) View.VISIBLE else View.GONE
         rotBadge.text = "↻ $rotation°"
-        layoutVideo()
+        resetZoom()
+        if (cropOn && !cropUseful()) {
+            cropOn = false
+            toast("Így a videó már álló 9:16, nincs mit levágni.")
+        }
         refreshButtons()
+    }
+
+    /** Size of the finished picture before cropping, with the stored and the added rotation. */
+    private fun displaySize(): Pair<Int, Int> {
+        val vi = info ?: return 1 to 1
+        return if ((vi.rotation + rotation) % 180 != 0) vi.height to vi.width else vi.width to vi.height
     }
 
     private fun layoutVideo() {
@@ -601,9 +625,104 @@ class EditorActivity : Activity() {
         }
         texture.rotation = rotation.toFloat()
         val sideways = rotation == 90 || rotation == 270
-        val scale = if (sideways) min(cw / h, ch / w) else 1f
-        texture.scaleX = scale
-        texture.scaleY = scale
+        val fit = if (sideways) min(cw / h, ch / w) else 1f
+
+        // two-finger zoom: scale around the middle of the box, then pan; never past the edges
+        val shownW = (if (sideways) h else w) * fit * zoom
+        val shownH = (if (sideways) w else h) * fit * zoom
+        val maxX = max(0f, (shownW - cw) / 2)
+        val maxY = max(0f, (shownH - ch) / 2)
+        panX = panX.coerceIn(-maxX, maxX)
+        panY = panY.coerceIn(-maxY, maxY)
+        texture.scaleX = fit * zoom
+        texture.scaleY = fit * zoom
+        texture.translationX = panX
+        texture.translationY = panY
+
+        val left = (cw - shownW) / 2 + panX
+        val top = (ch - shownH) / 2 + panY
+        val r = cropRect()
+        val k = shownW / displaySize().first
+        overlay.show(
+            RectF(left, top, left + shownW, top + shownH),
+            r?.let { RectF(left + it.x * k, top + it.y * k, left + (it.x + it.w) * k, top + (it.y + it.h) * k) },
+            r?.let { "${it.w}×${it.h}" } ?: "",
+        )
+    }
+
+    // ------------------------------------------------------------------ preview zoom & crop
+
+    private fun pinch(factor: Float, fx: Float, fy: Float, dx: Float, dy: Float) {
+        val z = (zoom * factor).coerceIn(1f, MAX_ZOOM)
+        // the point under the fingers stays under the fingers
+        val px = fx - videoBox.width / 2f
+        val py = fy - videoBox.height / 2f
+        panX = px - (px - panX) * z / zoom + dx
+        panY = py - (py - panY) * z / zoom + dy
+        zoom = z
+        layoutVideo()
+    }
+
+    private fun resetZoom() {
+        zoom = 1f
+        panX = 0f
+        panY = 0f
+        layoutVideo()
+    }
+
+    /** One finger moves the crop frame if there is one, otherwise the zoomed picture. */
+    private fun dragPreview(dx: Float, dy: Float) {
+        val r = cropRect()
+        if (r == null) {
+            panX += dx
+            panY += dy
+        } else {
+            val (dw, dh) = displaySize()
+            val k = min(videoBox.width.toFloat() / dw, videoBox.height.toFloat() / dh) * zoom
+            // clamp to the reachable range, so the frame answers at once when the finger turns back
+            val hx = r.w / 2f / dw
+            val hy = r.h / 2f / dh
+            cropX = (cropX + dx / k / dw).coerceIn(min(hx, 1 - hx), max(hx, 1 - hx))
+            cropY = (cropY + dy / k / dh).coerceIn(min(hy, 1 - hy), max(hy, 1 - hy))
+            edited = true
+        }
+        layoutVideo()
+    }
+
+    /** The 9:16 frame in pixels of the finished (rotated) picture, or null when not cropping. */
+    private fun cropRect(): PxRect? {
+        if (!cropOn) return null
+        val (w, h) = displaySize()
+        return LosslessCrop.fit(w, h, 9, 16, cropX, cropY)
+    }
+
+    private fun cropUseful(): Boolean {
+        val (w, h) = displaySize()
+        val r = LosslessCrop.fit(w, h, 9, 16, 0.5f, 0.5f)
+        return r.w < w || r.h < h
+    }
+
+    private fun toggleCrop() {
+        val vi = info ?: return
+        if (!cropOn) {
+            if (!vi.canCrop) {
+                AlertDialog.Builder(this)
+                    .setTitle("Itt nem vágható ki")
+                    .setMessage(
+                        "Újrakódolás nélkül csak H.264 és HEVC videóból lehet kivágni egy képrészt. " +
+                            "Ez a videó más formátumú (${vi.videoMime}).",
+                    )
+                    .setPositiveButton("OK", null)
+                    .show()
+                return
+            }
+            if (!cropUseful()) return toast("A videó már álló 9:16, nincs mit levágni.")
+            toast("Húzd a keretet a megtartandó részre")
+        }
+        cropOn = !cropOn
+        edited = true
+        layoutVideo()
+        refreshButtons()
     }
 
     // ------------------------------------------------------------------ dialogs & menu
@@ -620,9 +739,14 @@ class EditorActivity : Activity() {
             .setTitle(if (multi) "Több vágás" else "Vágás")
             .setMessage(
                 msg + "\n\nVeszteségmentes vágásnál a megtartott rész csak kulcskockánál kezdődhet, ezért az app " +
-                    "ezeket a széleket a legközelebbi kulcskockára igazítja (a < > itt kulcskockánként lép). " +
-                    "A rész vége bármelyik képkocka lehet (a < > itt képkockánként lép).\n\n" +
-                    "Két ujjal vagy a nagyító gombokkal nagyíthatod a képsávot. A forgatás a fájl adatai közé kerül, " +
+                    "ezeket a széleket a legközelebbi kulcskockára igazítja. A rész vége húzással vagy a { } gombokkal " +
+                    "bármelyik képkockára állítható. A < > gombok mindkét szélen kulcskockánként lépnek.\n\n" +
+                    "A videót két ujjal nagyíthatod, dupla koppintásra visszaáll. A képsáv ugyanígy, vagy a nagyító " +
+                    "gombokkal nagyítható.\n\n" +
+                    "A kivágás gomb álló 9:16 keretet tesz a videóra, amit húzással igazíthatsz. A mentett videó " +
+                    "felbontása a kereté lesz, a kép újrakódolása nélkül. A levágott képrész a fájlban rejtve megmarad, " +
+                    "ezért a fájl nem lesz kisebb.\n\n" +
+                    "A forgatás a fájl adatai közé kerül, " +
                     "a képpontokat nem változtatja.",
             )
             .setPositiveButton("OK", null)
@@ -649,12 +773,14 @@ class EditorActivity : Activity() {
         box.addView(chkAudio)
         box.addView(chkSeparate)
         val rot = rotation
+        val cropSize = cropRect()?.let { "álló 9:16, ${it.w}×${it.h}" } ?: "nincs"
         box.addView(TextView(this).apply {
             setTextColor(getColor(R.color.muted))
             textSize = 13f
             setPadding(0, (10 * d).toInt(), 0, 0)
             text = "Formátum: MP4, az eredeti kódolt képkockák másolata (újrakódolás nélkül)\n" +
                 "Forgatás: " + (if (rot == 0) "nincs" else "$rot° jobbra") + "\n" +
+                "Kivágás: $cropSize\n" +
                 "Mentés helye: Filmek/Videovago"
         })
         AlertDialog.Builder(this)
@@ -750,13 +876,15 @@ class EditorActivity : Activity() {
         val keepA = keepAudio
         val sep = multi && separateFiles
         val rot = rotation
+        val shown = cropRect()
+        val crop = shown?.let { LosslessCrop.toStored(it, vi.width, vi.height, (vi.rotation + rot) % 360) }
         val t0 = System.currentTimeMillis()
         Thread {
             var result: List<Uri> = emptyList()
             var error: String? = null
             var cancelled = false
             try {
-                result = c.export(list, rot, keepA, sep, name) { f, msg ->
+                result = c.export(list, rot, keepA, sep, name, crop) { f, msg ->
                     ui.post {
                         bar.progress = (f * 1000).toInt()
                         label.text = "$msg – ${(f * 100).toInt()}%"
@@ -779,17 +907,20 @@ class EditorActivity : Activity() {
                         .setMessage(error)
                         .setPositiveButton("OK", null)
                         .show()
-                    else -> showDone(result, c.skipped, (System.currentTimeMillis() - t0) / 1000.0)
+                    else -> showDone(result, c.skipped, shown, (System.currentTimeMillis() - t0) / 1000.0)
                 }
             }
         }.start()
     }
 
-    private fun showDone(outs: List<Uri>, skipped: List<String>, secs: Double) {
+    private fun showDone(outs: List<Uri>, skipped: List<String>, crop: PxRect?, secs: Double) {
         edited = false
         val msg = buildString {
             append(if (outs.size == 1) "A videó elkészült" else "${outs.size} videó elkészült")
             append(String.format(Locale.US, " (%.1f mp), újrakódolás nélkül.\n\nHelye: Filmek/Videovago", secs))
+            if (crop != null) {
+                append("\n\nFelbontás: ${crop.w}×${crop.h}. A levágott képrész rejtve a fájlban marad.")
+            }
             if (skipped.isNotEmpty()) append("\n\nKimaradt: ${skipped.joinToString()} (az MP4 nem támogatja).")
         }
         AlertDialog.Builder(this)
@@ -819,6 +950,7 @@ class EditorActivity : Activity() {
     private fun setEnabledAll(on: Boolean) {
         val ids = intArrayOf(
             R.id.btnSetStart, R.id.btnSetEnd, R.id.btnToStart, R.id.btnPlay, R.id.btnVolume, R.id.btnRotate,
+            R.id.btnCrop,
             R.id.btnAdd, R.id.btnDelete, R.id.btnAudio, R.id.btnWave, R.id.btnZoomIn, R.id.btnZoomOut,
             R.id.btnSettings, R.id.btnExport, R.id.btnMore, R.id.btnInfo,
         )
@@ -828,6 +960,7 @@ class EditorActivity : Activity() {
             v.alpha = if (on) 1f else 0.4f
         }
         seek.isEnabled = on
+        overlay.isEnabled = on
     }
 
     private fun toast(msg: String) {
