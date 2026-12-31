@@ -983,12 +983,8 @@ class EditorActivity : Activity() {
     // ------------------------------------------------------------------ list of clips
 
     private fun pickMore() {
-        val i = Intent(Intent.ACTION_OPEN_DOCUMENT)
-            .addCategory(Intent.CATEGORY_OPENABLE)
-            .setType("video/*")
-            .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
         @Suppress("DEPRECATION")
-        startActivityForResult(i, REQ_ADD)
+        startActivityForResult(MainActivity.videoPicker(this, multiple = true), REQ_ADD)
     }
 
     @Deprecated("Deprecated in Java")

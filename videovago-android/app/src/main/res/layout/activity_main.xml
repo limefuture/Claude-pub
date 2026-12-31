@@ -112,7 +112,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="32dp"
-                android:text="Tipp: a Galériában egy videónál a Megosztás → Videóvágó is megnyitja.\nA kész videók a Filmek/Videovago mappába kerülnek."
+                android:text="Tipp: videó választásakor a bal felső ☰ menüből a Galéria is megnyitható.\nA Galériában egy videónál a Megosztás → Videóvágó is megnyitja.\nA kész videók a Filmek/Videovago mappába kerülnek."
                 android:textColor="@color/muted"
                 android:textSize="13sp" />
         </LinearLayout>

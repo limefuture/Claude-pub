@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
 import android.view.View
@@ -44,21 +45,14 @@ class MainActivity : Activity() {
     }
 
     private fun pickVideo() {
-        val i = Intent(Intent.ACTION_OPEN_DOCUMENT)
-            .addCategory(Intent.CATEGORY_OPENABLE)
-            .setType("video/*")
         @Suppress("DEPRECATION")
-        startActivityForResult(i, REQ_OPEN)
+        startActivityForResult(videoPicker(this, multiple = false), REQ_OPEN)
     }
 
     private fun pickVideos() {
-        val i = Intent(Intent.ACTION_OPEN_DOCUMENT)
-            .addCategory(Intent.CATEGORY_OPENABLE)
-            .setType("video/*")
-            .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
-        Toast.makeText(this, "Hosszan nyomva több videót is kijelölhetsz", Toast.LENGTH_LONG).show()
+        Toast.makeText(this, "Hosszan nyomva több videót is kijelölhetsz. A ☰ menüből a Galéria is megnyitható.", Toast.LENGTH_LONG).show()
         @Suppress("DEPRECATION")
-        startActivityForResult(i, REQ_JOIN)
+        startActivityForResult(videoPicker(this, multiple = true), REQ_JOIN)
     }
 
     @Deprecated("Deprecated in Java")
@@ -104,7 +98,21 @@ class MainActivity : Activity() {
         private const val REQ_OPEN = 1
         private const val REQ_JOIN = 2
 
-        /** Videos chosen in the system picker, one or more. */
+        /**
+         * The system file picker, with the installed gallery apps listed in its side menu.
+         * That list only appears for GET_CONTENT; and since newer Android versions answer
+         * GET_CONTENT for videos with the photo picker, which has no such menu, the file
+         * picker is addressed by its package.
+         */
+        fun videoPicker(ctx: Context, multiple: Boolean): Intent {
+            val open = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("video/*")
+            val files = ctx.packageManager.resolveActivity(open, PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.packageName
+            val get = Intent(Intent.ACTION_GET_CONTENT).setType("video/*").setPackage(files)
+            val i = if (files != null && get.resolveActivity(ctx.packageManager) != null) get else open
+            return i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, multiple)
+        }
+
+        /** Videos chosen in the picker or a gallery app, one or more. */
         fun pickedVideos(ctx: Context, data: Intent): List<Uri> {
             val clip = data.clipData
             val list = if (clip != null) (0 until clip.itemCount).mapNotNull { clip.getItemAt(it).uri } else listOfNotNull(data.data)

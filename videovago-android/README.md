@@ -42,6 +42,8 @@ Az újabb buildek ugyanazzal a kulccsal vannak aláírva, így a régi fölé te
    részeket. A lista gombbal adhatsz hozzá újat és rendezheted őket, az ollóval mindegyiket
    előre megvághatod (egy videó hozzáadásakor az app rá is kérdez), a forgatás a lejátszófejnél
    lévő videóra vonatkozik.
+   Videó választásakor a bal felső ☰ menüben a telepített galéria-alkalmazások is ott vannak, onnan is
+   választhatsz, összefűzéshez egyszerre többet is.
 4. A kész MP4 a **Filmek/Videovago** mappába kerül, a végén le is játszhatod vagy megoszthatod.
 
 ## Hogyan működik

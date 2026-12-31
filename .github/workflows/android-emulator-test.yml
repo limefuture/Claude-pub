@@ -1,0 +1,40 @@
+name: Emulator test (temporary)
+on:
+  push:
+    paths:
+      - "videovago-android/**"
+      - ".github/workflows/android-emulator-test.yml"
+permissions:
+  contents: read
+jobs:
+  emu:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        feature: ["HardwareDecoder"]
+    env:
+      ANDROID_AVD_HOME: /home/runner/avd
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "17" }
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Emulator image
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          (sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg) > apt.log 2>&1 &
+          SM=$(ls -d $ANDROID_HOME/cmdline-tools/*/bin/sdkmanager | tail -1); BIN=$(dirname $SM)
+          yes | $SM "platform-tools" "emulator" "system-images;android-34;google_apis;x86_64" > sdk.log 2>&1 || tail -20 sdk.log
+          mkdir -p $ANDROID_AVD_HOME
+          echo no | $BIN/avdmanager create avd -n t -k "system-images;android-34;google_apis;x86_64" --force > avd.log 2>&1 || tail avd.log
+          wait
+          (cd videovago-android && chmod +x gradlew && ./gradlew --no-daemon -q assembleRelease)
+      - name: Test
+        run: |
+          export PATH=$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH
+          nohup emulator -avd t -feature ${{ matrix.feature }} -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 -cores 4 > emu.log 2>&1 &
+          timeout 400 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done' || { tail -40 emu.log; exit 1; }
+          python3 videovago-android/emutest.py
