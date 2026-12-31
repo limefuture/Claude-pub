@@ -2,7 +2,7 @@ name: Emulator test (temporary)
 on:
   push:
     paths:
-      - "videovago-android/emutest.py"
+      - "videovago-android/**"
       - ".github/workflows/android-emulator-test.yml"
 permissions:
   contents: read

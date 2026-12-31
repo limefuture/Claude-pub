@@ -210,8 +210,8 @@ class EditorActivity : Activity() {
             player?.setVolume(v, v)
             btnVolume.setImageResource(if (previewMuted) R.drawable.ic_volume_off else R.drawable.ic_volume)
         }
-        btnRotate.setOnClickListener { setRotation(rotation + 90) }
-        btnRotate.setOnLongClickListener { setRotation(0); toast("Forgatás visszaállítva"); true }
+        btnRotate.setOnClickListener { turnTo(rotation + 90) }
+        btnRotate.setOnLongClickListener { turnTo(0); toast("Forgatás visszaállítva"); true }
 
         btnCrop.visibility = if (join) View.GONE else View.VISIBLE
         btnClips.visibility = if (join) View.VISIBLE else View.GONE
@@ -755,7 +755,7 @@ class EditorActivity : Activity() {
 
     // ------------------------------------------------------------------ rotation
 
-    private fun setRotation(r: Int) {
+    private fun turnTo(r: Int) {
         val target = ((r % 360) + 360) % 360
         // the crop frame stays on the same part of the picture
         repeat(((target - rotation + 360) % 360) / 90) {
