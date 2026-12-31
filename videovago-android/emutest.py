@@ -68,7 +68,7 @@ def pinch(b):
 
 D='/data/data/hu.videovago/files/'
 sh('ffmpeg -y -v error -f lavfi -i smptebars=s=1920x1080:r=30:d=6 -f lavfi -i sine=f=600:d=6 -c:a aac -pix_fmt yuv420p -c:v libx264 -profile:v main -refs 2 -x264-params cabac=0:keyint=45 a2.mp4')
-sh('ffmpeg -y -v error -f lavfi -i testsrc2=s=1280x720:r=25:d=5 -f lavfi -i sine=f=1000:r=44100:d=5 -c:a aac -ac 1 -pix_fmt yuv420p -c:v libx264 -g 25 c0.mp4; ffmpeg -y -v error -display_rotation:v:0 270 -i c0.mp4 -c copy c.mp4')
+sh('ffmpeg -y -v error -f lavfi -i testsrc2=s=1280x720:r=25:d=5 -f lavfi -i sine=f=1000:r=48000:d=5 -c:a aac -ac 2 -pix_fmt yuv420p -c:v libx264 -g 25 c0.mp4; ffmpeg -y -v error -display_rotation:v:0 270 -i c0.mp4 -c copy c.mp4')
 sh('ffmpeg -y -v error -f lavfi -i testsrc2=s=720x1280:r=30:d=4 -pix_fmt yuv420p -c:v libx265 -tag:v hvc1 -x265-params keyint=30:log-level=error d.mp4')
 for n,seed in(('e','testsrc2'),('g','smptebars')): sh(f'ffmpeg -y -v error -f lavfi -i {seed}=s=1280x720:r=30:d=4 -pix_fmt yuv420p -c:v libx265 -tag:v hvc1 -x265-params keyint=30:log-level=error {n}.mp4')
 for f in('a2','c','d','e','g'): sh(f'adb push {f}.mp4 {D}')
@@ -84,7 +84,7 @@ def export(name):
         if 'T:Kész' in d2 or 'T:Hiba a mentéskor' in d2: break
     print([v[0] for k,v in d2.items() if k.startswith('T:')][:6]); shot(name+'-done')
     n=A('ls /sdcard/Movies/Videovago').strip().splitlines()
-    if not n: print('NO OUTPUT',A('logcat -d -t 80')); return None
+    if not n: print('NO OUTPUT',A('logcat -d -t 80')[-1500:]); return None
     o=f'out_{name}.mp4'; sh(f'adb pull "/sdcard/Movies/Videovago/{n[0]}" {o}')
     print(sh(f'ffprobe -v error -show_entries stream=codec_name,width,height,nb_frames,duration,sample_rate,channels:stream_side_data=rotation -of compact {o}'))
     print('CRASHES:',A('logcat -d -b crash')[-1800:])
@@ -115,9 +115,14 @@ def ok():
     d=dump(); k=[k for k in d if k.upper()=='T:KÉSZ']
     print([v[0] for q,v in d.items() if q.startswith('T:')][:14])
     tap(d,k[-1]) if k else None
-for name,fs in(('same',('a','a2')),('gop',('e','g')),('mixed',('a','c','d'))):
-    print('=====',name); join(*fs); shot(name+'-list'); ok()
-    if name!='gop': print('times',times(cut(.45)))
+for name,fs in(('same',('a','a2')),('mixed',('a','c','d')),('turn',('a','a2'))):
+    print('=====',name); join(*fs); shot(name+'-list')
+    if name=='turn':
+        A('uiautomator dump /sdcard/u.xml >/dev/null 2>&1'); x=A('cat /sdcard/u.xml'); bb=re.findall(r'content-desc="Előrébb"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"',x)[1]; bb=list(map(int,bb)); A(f'input tap {(bb[0]+bb[2])//2} {(bb[1]+bb[3])//2}'); time.sleep(1.5); shot('turn-list2')
+    ok()
+    if name!='turn': print('times',times(cut(.45)))
+    if name=='turn':
+        d=dump(); b=d['strip'][1]; A(f'input tap {b[2]-60} {b[1]+60}'); time.sleep(2); tap(d,'btnRotate'); tap(d,'btnRotate')
     if name=='mixed':
         d=dump(); b=d['strip'][1]; A(f'input tap {b[2]-40} {b[1]+60}'); time.sleep(2); 
     shot(name+'-edit'); 
@@ -125,8 +130,8 @@ for name,fs in(('same',('a','a2')),('gop',('e','g')),('mixed',('a','c','d'))):
         d=dump(); tap(d,'btnPlay'); time.sleep(12); shot('same-play'); print('played',dump().get('txtPos')); 
     o=export(name)
     if o:
-        T,S=sub(o,[f+'.mp4' for f in fs]); decode(o)
+        T,S=sub(o,[f+'.mp4' for f in (fs[::-1] if name=='turn' else fs)]); decode(o)
         L=float(sh(f'ffprobe -v error -show_entries format=duration -of csv=p=0 {o}'))
-        if name!='gop': print('TONES',[tone(o,t+.2) for t in range(0,int(L)-1)])
+        if 1: print('TONES',[tone(o,t+.2) for t in range(0,int(L)-1)])
         sh(f'ffmpeg -y -v error -i {o} -vf "fps=1,scale=160:-1,tile=9x2" -frames:v 1 sheet.png; ffmpeg -y -v error -i sheet.png -q:v 4 sheet.jpg'); print('IMG',name+'-sheet',base64.b64encode(open('sheet.jpg','rb').read()).decode())
         print('REPLAY'); sh(f'adb push {o} {D}o.mp4'); A(f'chown {uid}:{uid} {D}o.mp4; restorecon {D}o.mp4'); begin(f'-d file://{D}o.mp4 --ez multi true'); shot(name+'-reopened')

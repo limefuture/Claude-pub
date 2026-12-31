@@ -319,7 +319,15 @@ class LosslessCutter(
                 pfd.use { write(it.fileDescriptor) }
                 values.clear()
                 values.put(MediaStore.Video.Media.IS_PENDING, 0)
-                resolver.update(uri, values, null, null)
+                try {
+                    resolver.update(uri, values, null, null)
+                } catch (e: Exception) {
+                    // The media library may still list a deleted file with this name.
+                    // Do not lose a finished export over that: use another name.
+                    val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+                    values.put(MediaStore.Video.Media.DISPLAY_NAME, name.removeSuffix(".mp4") + "_$stamp.mp4")
+                    resolver.update(uri, values, null, null)
+                }
                 return uri
             } catch (e: Throwable) {
                 runCatching { resolver.delete(uri, null, null) }

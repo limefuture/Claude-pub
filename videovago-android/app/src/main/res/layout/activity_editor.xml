@@ -121,34 +121,30 @@
 
         <TextView
             android:id="@+id/txtHeader"
-            android:layout_width="wrap_content"
+            android:layout_width="0dp"
+            android:layout_weight="1"
             android:layout_height="wrap_content"
             android:ellipsize="end"
             android:maxLines="1"
-            android:text="Eltávolítandó részek"
+            android:text="Törölt részek"
             android:textColor="@color/text"
             android:textSize="16sp" />
 
         <ImageButton
             android:id="@+id/btnInfo"
             style="@style/IconBtn"
-            android:layout_width="40dp"
+            android:layout_width="38dp"
             android:layout_height="40dp"
             android:padding="9dp"
             android:contentDescription="Súgó"
             android:src="@drawable/ic_info" />
 
-        <View
-            android:layout_width="0dp"
-            android:layout_height="1dp"
-            android:layout_weight="1" />
-
-        <ImageButton android:id="@+id/btnAdd" style="@style/IconBtn.Teal" android:layout_width="40dp" android:layout_height="40dp" android:padding="9dp" android:contentDescription="Rész hozzáadása" android:src="@drawable/ic_add" />
-        <ImageButton android:id="@+id/btnDelete" style="@style/IconBtn" android:layout_width="40dp" android:layout_height="40dp" android:padding="9dp" android:contentDescription="Kijelölt rész törlése" android:src="@drawable/ic_delete" />
-        <ImageButton android:id="@+id/btnAudio" style="@style/IconBtn" android:layout_width="40dp" android:layout_height="40dp" android:padding="9dp" android:contentDescription="Hang eltávolítása a kimenetből" android:src="@drawable/ic_volume_off" />
-        <ImageButton android:id="@+id/btnWave" style="@style/IconBtn.Teal" android:layout_width="40dp" android:layout_height="40dp" android:padding="9dp" android:contentDescription="Hullámforma" android:src="@drawable/ic_wave" />
-        <ImageButton android:id="@+id/btnZoomOut" style="@style/IconBtn" android:layout_width="40dp" android:layout_height="40dp" android:padding="9dp" android:contentDescription="Kicsinyítés" android:src="@drawable/ic_zoom_out" />
-        <ImageButton android:id="@+id/btnZoomIn" style="@style/IconBtn" android:layout_width="40dp" android:layout_height="40dp" android:padding="9dp" android:contentDescription="Nagyítás" android:src="@drawable/ic_zoom_in" />
+        <ImageButton android:id="@+id/btnAdd" style="@style/IconBtn.Teal" android:layout_width="38dp" android:layout_height="40dp" android:padding="9dp" android:contentDescription="Rész hozzáadása" android:src="@drawable/ic_add" />
+        <ImageButton android:id="@+id/btnDelete" style="@style/IconBtn" android:layout_width="38dp" android:layout_height="40dp" android:padding="9dp" android:contentDescription="Kijelölt rész törlése" android:src="@drawable/ic_delete" />
+        <ImageButton android:id="@+id/btnAudio" style="@style/IconBtn" android:layout_width="38dp" android:layout_height="40dp" android:padding="9dp" android:contentDescription="Hang eltávolítása a kimenetből" android:src="@drawable/ic_volume_off" />
+        <ImageButton android:id="@+id/btnWave" style="@style/IconBtn.Teal" android:layout_width="38dp" android:layout_height="40dp" android:padding="9dp" android:contentDescription="Hullámforma" android:src="@drawable/ic_wave" />
+        <ImageButton android:id="@+id/btnZoomOut" style="@style/IconBtn" android:layout_width="38dp" android:layout_height="40dp" android:padding="9dp" android:contentDescription="Kicsinyítés" android:src="@drawable/ic_zoom_out" />
+        <ImageButton android:id="@+id/btnZoomIn" style="@style/IconBtn" android:layout_width="38dp" android:layout_height="40dp" android:padding="9dp" android:contentDescription="Nagyítás" android:src="@drawable/ic_zoom_in" />
     </LinearLayout>
 
     <!-- filmstrip -->

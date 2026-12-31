@@ -179,7 +179,9 @@ class EditorActivity : Activity() {
             findViewById(R.id.btnEndPrev), findViewById(R.id.btnEndNext),
         )
 
-        txtHeader.text = if (join) "Összefűzés" else if (multi) "Eltávolítandó részek" else "Megtartott rész"
+        txtHeader.text = if (join) "Összefűzés" else if (multi) "Törölt részek" else "Megtartott rész"
+        // the header is full in these modes; help is in the menu as well
+        findViewById<View>(R.id.btnInfo).visibility = if (multi) View.GONE else View.VISIBLE
         btnAdd.visibility = if (multi) View.VISIBLE else View.GONE
         btnDelete.visibility = if (multi) View.VISIBLE else View.GONE
         strip.trimMode = !multi
@@ -317,7 +319,7 @@ class EditorActivity : Activity() {
             return
         }
         clips += loaded
-        keep = Segment(0, dur)
+        keep = Segment(0, clips.sumOf { it.info.durationUs })
         val vi = loaded[0].info
         editName.setText(vi.name.substringBeforeLast('.') + if (join) "_osszefuzve" else "_vagott")
         val sideways = vi.rotation == 90 || vi.rotation == 270
