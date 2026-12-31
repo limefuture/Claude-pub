@@ -99,6 +99,7 @@ class LosslessCutter(
         segs: List<Segment>,
         rotationCw: Int,
         keepAudio: Boolean,
+        crop: PxRect?,
         progress: (Long) -> Unit,
     ): Uri {
         val resolver = ctx.contentResolver
@@ -129,6 +130,7 @@ class LosslessCutter(
         segs: List<Segment>,
         rotationCw: Int,
         keepAudio: Boolean,
+        crop: PxRect?,
         progress: (Long) -> Unit,
     ) {
         val vEx = MediaExtractor()
