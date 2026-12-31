@@ -413,6 +413,60 @@ class LosslessCutter(
             }
         }
 
+        /**
+         * Decodes the first picture of a cropped file with this phone's default decoder and checks
+         * its size. Some decoders mishandle large crops (Android's software H.264 decoder keeps only
+         * 8 bits of each offset). Null when it could not be decided.
+         */
+        fun decodesCropped(ctx: Context, uri: Uri, crop: PxRect): Boolean? {
+            val ex = MediaExtractor()
+            var codec: MediaCodec? = null
+            try {
+                ex.setDataSource(ctx, uri, null)
+                val track = (0 until ex.trackCount).first {
+                    ex.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true
+                }
+                val fmt = ex.getTrackFormat(track)
+                ex.selectTrack(track)
+                val c = MediaCodec.createDecoderByType(fmt.getString(MediaFormat.KEY_MIME)!!)
+                codec = c
+                c.configure(fmt, null, null, 0)
+                c.start()
+                val bi = MediaCodec.BufferInfo()
+                var fed = false
+                val deadline = System.nanoTime() + 4_000_000_000L
+                while (System.nanoTime() < deadline) {
+                    if (!fed) {
+                        val i = c.dequeueInputBuffer(5_000)
+                        if (i >= 0) {
+                            val n = ex.readSampleData(c.getInputBuffer(i)!!, 0)
+                            if (n < 0) {
+                                c.queueInputBuffer(i, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                                fed = true
+                            } else {
+                                c.queueInputBuffer(i, 0, n, ex.sampleTime, 0)
+                                ex.advance()
+                            }
+                        }
+                    }
+                    val o = c.dequeueOutputBuffer(bi, 5_000)
+                    if (o < 0) continue
+                    val f = c.getOutputFormat(o)
+                    fun size(from: String, to: String, whole: String) =
+                        if (f.containsKey(from) && f.containsKey(to)) f.getInteger(to) - f.getInteger(from) + 1
+                        else f.getInteger(whole)
+                    return size("crop-left", "crop-right", MediaFormat.KEY_WIDTH) == crop.w &&
+                        size("crop-top", "crop-bottom", MediaFormat.KEY_HEIGHT) == crop.h
+                }
+                return null
+            } catch (e: Exception) {
+                return null
+            } finally {
+                runCatching { codec?.release() }
+                ex.release()
+            }
+        }
+
         fun prevKey(keys: LongArray, t: Long, strict: Boolean = false): Long {
             if (keys.isEmpty()) return t
             var lo = 0

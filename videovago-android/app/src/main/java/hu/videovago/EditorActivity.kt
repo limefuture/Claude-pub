@@ -883,6 +883,7 @@ class EditorActivity : Activity() {
             var result: List<Uri> = emptyList()
             var error: String? = null
             var cancelled = false
+            var cropShown: Boolean? = null
             try {
                 result = c.export(list, rot, keepA, sep, name, crop) { f, msg ->
                     ui.post {
@@ -890,6 +891,7 @@ class EditorActivity : Activity() {
                         label.text = "$msg – ${(f * 100).toInt()}%"
                     }
                 }
+                if (crop != null) cropShown = LosslessCutter.decodesCropped(this, result.first(), crop)
             } catch (e: LosslessCutter.Cancelled) {
                 cancelled = true
             } catch (e: Throwable) {
@@ -907,19 +909,25 @@ class EditorActivity : Activity() {
                         .setMessage(error)
                         .setPositiveButton("OK", null)
                         .show()
-                    else -> showDone(result, c.skipped, shown, (System.currentTimeMillis() - t0) / 1000.0)
+                    else -> showDone(result, c.skipped, shown, cropShown, (System.currentTimeMillis() - t0) / 1000.0)
                 }
             }
         }.start()
     }
 
-    private fun showDone(outs: List<Uri>, skipped: List<String>, crop: PxRect?, secs: Double) {
+    private fun showDone(outs: List<Uri>, skipped: List<String>, crop: PxRect?, cropShown: Boolean?, secs: Double) {
         edited = false
         val msg = buildString {
             append(if (outs.size == 1) "A videó elkészült" else "${outs.size} videó elkészült")
             append(String.format(Locale.US, " (%.1f mp), újrakódolás nélkül.\n\nHelye: Filmek/Videovago", secs))
             if (crop != null) {
                 append("\n\nFelbontás: ${crop.w}×${crop.h}. A levágott képrész rejtve a fájlban marad.")
+                if (cropShown == false) {
+                    append(
+                        "\n\nFigyelem: ennek a telefonnak a dekódere nem jól kezeli a kivágást, ezért itt torz vagy " +
+                            "vágatlan kép látszhat. Más lejátszóban (például VLC) a kép jó lehet.",
+                    )
+                }
             }
             if (skipped.isNotEmpty()) append("\n\nKimaradt: ${skipped.joinToString()} (az MP4 nem támogatja).")
         }

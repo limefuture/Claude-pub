@@ -64,7 +64,9 @@ Az újabb buildek ugyanazzal a kulccsal vannak aláírva, így a régi fölé te
   további hangsávok kimaradnak.
 - Kivágni csak H.264 és HEVC videóból lehet. A levágott képrész rejtve a fájlban marad: a fájl nem
   lesz kisebb, és megfelelő programmal a teljes kép visszanyerhető. Előfordulhat olyan lejátszó vagy
-  szerkesztő, amely a vágóablakot figyelmen kívül hagyja.
+  szerkesztő, amely a vágóablakot figyelmen kívül hagyja. HEVC-nél ez ritkább; az Android szoftveres
+  H.264-dekódere viszont nagy kivágásnál hibázik (torz vagy vágatlan kép, akár csak a bélyegképen).
+  Az app mentés után ellenőrzi, hogy a telefon dekódere jól kezeli-e a kész videót, és szól, ha nem.
 - Exportálás közben az app ébren tartja a képernyőt. Ha bezárod az appot, az exportálás
   megszakad.
 
