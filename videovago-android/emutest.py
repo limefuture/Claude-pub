@@ -95,7 +95,7 @@ shot('drawer'); d=texts()
 k=[k for k in d if k.startswith('T:') and ('Gallery' in k)]
 print('GALLERY IN MENU',k)
 if k:
-    tap(d,k[0]); time.sleep(6); shot('gallery'); print('FOCUS',A('dumpsys activity activities | grep -m2 -i resumedactivity')); d=texts()
+    A('input tap 250 1181'); time.sleep(6); shot('gallery'); print('FOCUS',A('dumpsys activity activities | grep -m2 -i resumedactivity')); d=texts()
     k=[k for k in d if k in('T:OK',)]
     if k: tap(d,k[0]); time.sleep(3); d=texts(); shot('gallery2')
     c=[k for k in d if 'Camera' in k]
