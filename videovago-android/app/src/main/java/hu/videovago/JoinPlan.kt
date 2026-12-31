@@ -4,6 +4,11 @@ package hu.videovago
 class Clip(val uri: android.net.Uri, val info: VideoInfo) {
     /** Clockwise rotation added by the user. */
     var rotation = 0
+    /** The range that is on the timeline, in the source's own time. */
+    var inUs = 0L
+    var outUs = info.durationUs
+    val lengthUs get() = outUs - inUs
+    val trimmed get() = inUs > 0 || outUs < info.durationUs
     val totalRotation get() = (info.rotation + rotation) % 360
 }
 

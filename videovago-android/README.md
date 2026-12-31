@@ -39,7 +39,8 @@ Az újabb buildek ugyanazzal a kulccsal vannak aláírva, így a régi fölé te
    - Lent: ✕ kilépés, ⋮ (eredmény előnézete, videó adatai, súgó), ✓ **mentés**.
 3. **Videók összefűzése** (külön gomb a kezdőképernyőn, vagy több videó megosztása a Galériából):
    a videók egy közös idővonalra kerülnek, ahol a Több vágáshoz hasonlóan jelölheted ki a felesleges
-   részeket. A lista gombbal adhatsz hozzá újat és rendezheted őket, a forgatás a lejátszófejnél
+   részeket. A lista gombbal adhatsz hozzá újat és rendezheted őket, az ollóval mindegyiket
+   előre megvághatod (egy videó hozzáadásakor az app rá is kérdez), a forgatás a lejátszófejnél
    lévő videóra vonatkozik.
 4. A kész MP4 a **Filmek/Videovago** mappába kerül, a végén le is játszhatod vagy megoszthatod.
 

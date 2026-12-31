@@ -36,7 +36,13 @@ class EditorActivity : Activity() {
         const val EXTRA_MULTI = "multi"
         /** List of videos to put after each other. */
         const val EXTRA_JOIN = "join"
+        /** Trims a clip for the join editor: returns the range instead of saving a file. */
+        const val EXTRA_PRETRIM = "pretrim"
+        private const val EXTRA_IN = "in"
+        private const val EXTRA_OUT = "out"
+        private const val EXTRA_ROTATION = "rotation"
         private const val REQ_ADD = 2
+        private const val REQ_TRIM = 3
         private const val MIN_LEN_US = 50_000L
         private const val MAX_ZOOM = 10f
 
@@ -87,6 +93,8 @@ class EditorActivity : Activity() {
     private val previews = HashMap<Clip, MediaPreview>()
     private val waves = HashMap<Clip, FloatArray>()
     private var join = false
+    private var pretrim = false
+    private var trimming: Clip? = null               // the clip being cut in the pre-trim editor
     private var multi = true
     private var loading = false
     private var playing = false
@@ -130,9 +138,14 @@ class EditorActivity : Activity() {
             val p = player ?: return
             if (!playing) return
             if (playerReady && p.isPlaying) {
-                posUs = playerPos(p)
-                if (previewResult) skipRemoved()
-                updatePosition()
+                val c = clips[cur]
+                if (c.outUs < c.info.durationUs && p.currentPosition * 1000L >= c.outUs - frameUs / 2) {
+                    clipEnded()         // cut before the end of the file
+                } else {
+                    posUs = playerPos(p)
+                    if (previewResult) skipRemoved()
+                    updatePosition()
+                }
             }
             ui.postDelayed(this, 30)
         }
@@ -147,6 +160,7 @@ class EditorActivity : Activity() {
         join = list != null
         val uris = list ?: listOfNotNull(intent.data)
         if (uris.isEmpty()) { finish(); return }
+        pretrim = intent.getBooleanExtra(EXTRA_PRETRIM, false)
         multi = join || intent.getBooleanExtra(EXTRA_MULTI, true)
 
         texture = findViewById(R.id.texture)
@@ -179,7 +193,7 @@ class EditorActivity : Activity() {
             findViewById(R.id.btnEndPrev), findViewById(R.id.btnEndNext),
         )
 
-        txtHeader.text = if (join) "Összefűzés" else if (multi) "Törölt részek" else "Megtartott rész"
+        txtHeader.text = if (join) "Összefűzés" else if (pretrim) "Elővágás" else if (multi) "Törölt részek" else "Megtartott rész"
         // the header is full in these modes; help is in the menu as well
         findViewById<View>(R.id.btnInfo).visibility = if (multi) View.GONE else View.VISIBLE
         btnAdd.visibility = if (multi) View.VISIBLE else View.GONE
@@ -215,7 +229,12 @@ class EditorActivity : Activity() {
         btnRotate.setOnClickListener { turnTo(rotation + 90) }
         btnRotate.setOnLongClickListener { turnTo(0); toast("Forgatás visszaállítva"); true }
 
-        btnCrop.visibility = if (join) View.GONE else View.VISIBLE
+        if (pretrim) {
+            // these belong to the finished file, not to one clip
+            btnAudio.visibility = View.GONE
+            (editName.parent.parent as View).visibility = View.GONE
+        }
+        btnCrop.visibility = if (join || pretrim) View.GONE else View.VISIBLE
         btnClips.visibility = if (join) View.VISIBLE else View.GONE
         btnCrop.setOnClickListener { chooseCrop() }
         btnClips.setOnClickListener { showClips() }
@@ -316,10 +335,19 @@ class EditorActivity : Activity() {
 
         if (!first) {
             changeClips { clips += loaded }
+            if (loaded.size == 1) askPretrim(loaded[0]) else showClips()
             return
         }
         clips += loaded
-        keep = Segment(0, clips.sumOf { it.info.durationUs })
+        keep = Segment(0, clips.sumOf { it.lengthUs })
+        if (pretrim) {
+            keep = Segment(
+                intent.getLongExtra(EXTRA_IN, 0L).coerceIn(0L, keep.endUs),
+                intent.getLongExtra(EXTRA_OUT, keep.endUs).coerceIn(0L, keep.endUs),
+            )
+            rotation = intent.getIntExtra(EXTRA_ROTATION, 0)
+            posUs = keep.startUs
+        }
         val vi = loaded[0].info
         editName.setText(vi.name.substringBeforeLast('.') + if (join) "_osszefuzve" else "_vagott")
         val sideways = vi.rotation == 90 || vi.rotation == 270
@@ -338,21 +366,21 @@ class EditorActivity : Activity() {
             btnAudio.isEnabled = false
         }
         refreshButtons()
-        if (join && clips.size > 1) showClips()
+        if (join) showClips()
     }
 
     // ------------------------------------------------------------------ timeline of clips
 
     private fun offsetOf(i: Int): Long {
         var t = 0L
-        for (k in 0 until i) t += clips[k].info.durationUs
+        for (k in 0 until i) t += clips[k].lengthUs
         return t
     }
 
     private fun clipAt(t: Long): Int {
         var end = 0L
         for (i in clips.indices) {
-            end += clips[i].info.durationUs
+            end += clips[i].lengthUs
             if (t < end) return i
         }
         return max(0, clips.size - 1)
@@ -365,11 +393,11 @@ class EditorActivity : Activity() {
         var off = 0L
         for (c in clips) {
             if (off > 0) borders += off
-            val k = c.info.keyframes
+            val k = c.info.keyframes.filter { it >= c.inUs - 500 && it < c.outUs }.map { max(0L, it - c.inUs) }
             // a clip can always start at its beginning
             if (k.isEmpty() || k[0] > 500) all += off
-            for (x in k) if (x < c.info.durationUs) all += off + x
-            off += c.info.durationUs
+            for (x in k) all += off + x
+            off += c.lengthUs
         }
         keys = all.toLongArray()
         dur = off
@@ -383,7 +411,7 @@ class EditorActivity : Activity() {
     }
 
     private fun refreshWave() {
-        if (clips.size == 1) {
+        if (!join) {
             strip.waveform = waves[clips[0]]
             return
         }
@@ -394,9 +422,9 @@ class EditorActivity : Activity() {
         var off = 0L
         for (b in 0 until n) {
             val t = dur * b / n
-            while (i < clips.size - 1 && t >= off + clips[i].info.durationUs) off += clips[i++].info.durationUs
+            while (i < clips.size - 1 && t >= off + clips[i].lengthUs) off += clips[i++].lengthUs
             val w = waves[clips[i]] ?: continue
-            out[b] = w[((t - off).toDouble() / clips[i].info.durationUs * w.size).toInt().coerceIn(0, w.size - 1)]
+            out[b] = w[((t - off + clips[i].inUs).toDouble() / clips[i].info.durationUs * w.size).toInt().coerceIn(0, w.size - 1)]
         }
         strip.waveform = out
     }
@@ -405,7 +433,7 @@ class EditorActivity : Activity() {
         private fun <T> on(t: Long, f: (MediaPreview, Long) -> T): T? {
             if (clips.isEmpty()) return null
             val i = clipAt(t)
-            return previews[clips[i]]?.let { f(it, t - offsetOf(i)) }
+            return previews[clips[i]]?.let { f(it, clips[i].inUs + t - offsetOf(i)) }
         }
         override fun get(keyUs: Long) = on(keyUs) { p, x -> p.get(x) }
         override fun request(keyUs: Long) { on(keyUs) { p, x -> p.request(x) } }
@@ -420,8 +448,8 @@ class EditorActivity : Activity() {
             val off = offsetOf(i)
             cuts[c] = removes.mapNotNull {
                 val a = max(it.startUs - off, 0L)
-                val b = min(it.endUs - off, c.info.durationUs)
-                if (b > a) Segment(a, b) else null
+                val b = min(it.endUs - off, c.lengthUs)
+                if (b > a) Segment(c.inUs + a, c.inUs + b) else null      // in the source's time
             }
         }
         val shown = clips.getOrNull(cur)
@@ -429,7 +457,9 @@ class EditorActivity : Activity() {
         removes.clear()
         clips.forEachIndexed { i, c ->
             val off = offsetOf(i)
-            for (s in cuts[c].orEmpty()) {
+            for (cut in cuts[c].orEmpty()) {
+                val s = Segment(max(cut.startUs, c.inUs) - c.inUs, min(cut.endUs, c.outUs) - c.inUs)
+                if (s.endUs - s.startUs < MIN_LEN_US) continue
                 val prev = removes.lastOrNull()
                 if (prev != null && prev.endUs == off + s.startUs) prev.endUs = off + s.endUs
                 else removes += Segment(off + s.startUs, off + s.endUs)
@@ -443,9 +473,10 @@ class EditorActivity : Activity() {
             posUs = 0
             preparePlayer()
         } else {
-            posUs = offsetOf(cur) + (player?.takeIf { playerReady }?.currentPosition ?: 0) * 1000L
+            posUs = offsetOf(cur) + (player?.takeIf { playerReady }?.let { playerPos(it) - offsetOf(cur) } ?: 0L)
         }
         refreshTimeline()
+        seekTo(posUs, true)
         showClip()
     }
 
@@ -472,19 +503,12 @@ class EditorActivity : Activity() {
                 txtLoading.visibility = View.GONE
                 val v = if (previewMuted) 0f else 1f
                 p.setVolume(v, v)
-                p.seekTo((posUs - offsetOf(cur)) / 1000, MediaPlayer.SEEK_CLOSEST)
+                p.seekTo((clips[cur].inUs + posUs - offsetOf(cur)) / 1000, MediaPlayer.SEEK_CLOSEST)
                 if (playing) p.start()
             }
             p.setOnCompletionListener {
                 if (player !== p) return@setOnCompletionListener
-                if (playing && cur < clips.size - 1) {
-                    seekTo(offsetOf(cur + 1), true)
-                } else {
-                    playing = false
-                    btnPlay.setImageResource(R.drawable.ic_play)
-                    posUs = dur
-                    updatePosition()
-                }
+                clipEnded()
             }
             p.setOnErrorListener { _, what, extra ->
                 if (player === p) {
@@ -500,6 +524,19 @@ class EditorActivity : Activity() {
             txtLoading.visibility = View.VISIBLE
             txtLoading.text = "Az előnézet nem indítható: ${e.message}"
         }
+    }
+
+    /** Goes on with the next clip, or stops after the last one. */
+    private fun clipEnded() {
+        if (playing && cur < clips.size - 1) {
+            seekTo(offsetOf(cur + 1), true)
+            return
+        }
+        playing = false
+        player?.takeIf { playerReady && it.isPlaying }?.pause()
+        btnPlay.setImageResource(R.drawable.ic_play)
+        posUs = dur
+        updatePosition()
     }
 
     // ------------------------------------------------------------------ playback
@@ -534,7 +571,7 @@ class EditorActivity : Activity() {
     }
 
     private fun playerPos(p: MediaPlayer): Long =
-        offsetOf(cur) + (p.currentPosition * 1000L).coerceIn(0L, max(0L, clips[cur].info.durationUs - 1))
+        offsetOf(cur) + (p.currentPosition * 1000L - clips[cur].inUs).coerceIn(0L, max(0L, clips[cur].lengthUs - 1))
 
     /** "Preview result": jump over removed ranges while playing. */
     private fun skipRemoved() {
@@ -556,7 +593,7 @@ class EditorActivity : Activity() {
             showClip()
         } else if (playerReady) {
             player?.seekTo(
-                (posUs - offsetOf(cur)) / 1000,
+                (clips[cur].inUs + posUs - offsetOf(cur)) / 1000,
                 if (precise) MediaPlayer.SEEK_CLOSEST else MediaPlayer.SEEK_PREVIOUS_SYNC,
             )
         }
@@ -957,6 +994,21 @@ class EditorActivity : Activity() {
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQ_TRIM) {
+            val c = trimming
+            trimming = null
+            if (clips.isEmpty()) return
+            if (c != null && c in clips && resultCode == RESULT_OK && data != null) {
+                changeClips {
+                    c.inUs = data.getLongExtra(EXTRA_IN, c.inUs)
+                    c.outUs = data.getLongExtra(EXTRA_OUT, c.outUs)
+                    c.rotation = data.getIntExtra(EXTRA_ROTATION, c.rotation)
+                }
+            }
+            preparePlayer()
+            showClips()
+            return
+        }
         if (requestCode != REQ_ADD || resultCode != RESULT_OK || data == null) return
         val uris = MainActivity.pickedVideos(this, data)
         if (uris.isNotEmpty()) {
@@ -965,17 +1017,48 @@ class EditorActivity : Activity() {
         }
     }
 
+    private fun askPretrim(c: Clip) {
+        AlertDialog.Builder(this)
+            .setTitle("Videó hozzáadva")
+            .setMessage("${c.info.name} (${t(c.lengthUs)})\n\nElőbb kiválasztod, melyik része kerüljön be?")
+            .setPositiveButton("Előbb megvágom") { _, _ -> openPretrim(c) }
+            .setNegativeButton("Egészben marad", null)
+            .show()
+    }
+
+    private fun openPretrim(c: Clip) {
+        pause()
+        // the other editor needs the decoder; the player is reopened when it returns
+        player?.release()
+        player = null
+        playerReady = false
+        trimming = c
+        @Suppress("DEPRECATION")
+        startActivityForResult(
+            Intent(this, EditorActivity::class.java)
+                .setDataAndType(c.uri, "video/*")
+                .putExtra(EXTRA_MULTI, false)
+                .putExtra(EXTRA_PRETRIM, true)
+                .putExtra(EXTRA_IN, c.inUs)
+                .putExtra(EXTRA_OUT, c.outUs)
+                .putExtra(EXTRA_ROTATION, c.rotation)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
+            REQ_TRIM,
+        )
+    }
+
     private fun showClips() {
+        var dlg: AlertDialog? = null
         val d = resources.displayMetrics.density
         val rows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         fun fill() {
             rows.removeAllViews()
-            val whole = JoinPlan(clips.map { Part(it, 0, it.info.durationUs) })
+            val whole = JoinPlan(clips.map { Part(it, it.inUs, it.outUs) })
             clips.forEachIndexed { i, c ->
                 val row = LinearLayout(this).apply {
                     orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
-                    setPadding((20 * d).toInt(), (6 * d).toInt(), (8 * d).toInt(), (6 * d).toInt())
+                    gravity = Gravity.END
+                    setPadding((20 * d).toInt(), 0, (8 * d).toInt(), (4 * d).toInt())
                 }
                 val side = c.totalRotation % 180 != 0
                 val size = if (side) "${c.info.height}×${c.info.width}" else "${c.info.width}×${c.info.height}"
@@ -983,10 +1066,12 @@ class EditorActivity : Activity() {
                 val label = TextView(this).apply {
                     setTextColor(getColor(R.color.text))
                     textSize = 15f
-                    text = "${i + 1}. ${c.info.name}\n$size, ${t(c.info.durationUs)}" +
+                    setPadding((20 * d).toInt(), (6 * d).toInt(), (20 * d).toInt(), 0)
+                    text = "${i + 1}. ${c.info.name}\n$size, ${t(c.lengthUs)}" +
+                        (if (c.trimmed) " (elővágva, eredetileg ${t(c.info.durationUs)})" else "") +
                         (if (diff != null) "\nEltér: $diff" else "")
                 }
-                row.addView(label, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                rows.addView(label)
                 fun button(icon: Int, turn: Float, hint: String, on: Boolean, act: () -> Unit) {
                     val b = ImageButton(this)
                     b.setImageResource(icon)
@@ -998,6 +1083,7 @@ class EditorActivity : Activity() {
                     b.setOnClickListener { act(); fill() }
                     row.addView(b, LinearLayout.LayoutParams((44 * d).toInt(), (48 * d).toInt()))
                 }
+                button(R.drawable.ic_cut, 0f, "Elővágás", true) { dlg?.dismiss(); openPretrim(c) }
                 button(R.drawable.ic_chevron_left, 90f, "Előrébb", i > 0) { changeClips { clips.add(i - 1, clips.removeAt(i)) } }
                 button(R.drawable.ic_chevron_right, 90f, "Hátrébb", i < clips.size - 1) { changeClips { clips.add(i + 1, clips.removeAt(i)) } }
                 button(R.drawable.ic_delete, 0f, "Eltávolítás", clips.size > 1) {
@@ -1016,7 +1102,7 @@ class EditorActivity : Activity() {
             })
         }
         fill()
-        AlertDialog.Builder(this)
+        dlg = AlertDialog.Builder(this)
             .setTitle("Videók sorrendje")
             .setView(ScrollView(this).apply { addView(rows) })
             .setPositiveButton("Kész", null)
@@ -1029,10 +1115,13 @@ class EditorActivity : Activity() {
     private fun showHelp() {
         val msg = if (join) {
             "A videók egymás után, közös idővonalon vannak, fehér vonal jelzi a határukat. A lista gombbal adhatsz " +
-                "hozzájuk újat, vagy cserélheted a sorrendet. A felesleges részeket a + gombbal jelöld ki pirossal. " +
+                "hozzájuk újat, cserélheted a sorrendet, az ollóval pedig előre megvághatod őket. A felesleges részeket a + gombbal jelöld ki pirossal. " +
                 "A forgatás mindig a lejátszófejnél lévő videóra vonatkozik.\n\n" +
                 "Az azonos méretű, kodekű és forgatású videók változatlanul, újrakódolás nélkül másolódnak egy fájlba. " +
                 "Az eltérőket mentéskor át kell kódolni, erről az app előbb megkérdez."
+        } else if (pretrim) {
+            "Állítsd be, melyik része kerüljön az összefűzésbe: húzd a keret széleit, vagy használd a { } és a < > gombokat. " +
+                "A pipa visszavisz az összefűzéshez, ilyenkor még nem készül fájl. Később bármikor módosíthatod."
         } else if (multi) {
             "Jelöld ki pirossal azokat a részeket, amelyeket ki akarsz vágni: + gomb (vagy { és } a lejátszófej helyén). " +
                 "A kijelölt rész széleit húzással vagy a < > gombokkal állíthatod, a többi rész összefűzve marad meg."
@@ -1041,14 +1130,14 @@ class EditorActivity : Activity() {
                 "és a < > gombokat a finomhangoláshoz."
         }
         AlertDialog.Builder(this)
-            .setTitle(if (join) "Összefűzés" else if (multi) "Több vágás" else "Vágás")
+            .setTitle(if (join) "Összefűzés" else if (pretrim) "Elővágás" else if (multi) "Több vágás" else "Vágás")
             .setMessage(
                 msg + "\n\nVeszteségmentes vágásnál a megtartott rész csak kulcskockánál kezdődhet, ezért az app " +
                     "ezeket a széleket a legközelebbi kulcskockára igazítja. A rész vége húzással vagy a { } gombokkal " +
                     "bármelyik képkockára állítható. A < > gombok mindkét szélen kulcskockánként lépnek.\n\n" +
                     "A videót két ujjal nagyíthatod, dupla koppintásra visszaáll. A képsáv ugyanígy, vagy a nagyító " +
                     "gombokkal nagyítható.\n\n" +
-                    (if (join) "" else "A kivágás gombbal álló (9:16) vagy fekvő (16:9) keretet tehetsz a videóra: húzással " +
+                    (if (join || pretrim) "" else "A kivágás gombbal álló (9:16) vagy fekvő (16:9) keretet tehetsz a videóra: húzással " +
                         "mozgathatod, a sarkainál méretezheted. A mentett videó felbontása a kereté lesz, a kép " +
                         "újrakódolása nélkül. A levágott képrész a fájlban rejtve megmarad, ezért a fájl nem lesz kisebb.\n\n") +
                     "A forgatás a fájl adatai közé kerül, " +
@@ -1157,8 +1246,8 @@ class EditorActivity : Activity() {
             clips.forEachIndexed { i, c ->
                 val off = offsetOf(i)
                 val a = max(k.startUs - off, 0L)
-                val b = min(k.endUs - off, c.info.durationUs)
-                if (b - a > MIN_LEN_US / 5) out += Part(c, a, b)
+                val b = min(k.endUs - off, c.lengthUs)
+                if (b - a > MIN_LEN_US / 5) out += Part(c, c.inUs + a, c.inUs + b)
             }
         }
         return out
@@ -1169,6 +1258,14 @@ class EditorActivity : Activity() {
         if (exporting) return
         if (keeps().isEmpty()) return toast("A teljes videót eltávolítanád – nincs mit menteni.")
         pause()
+        if (pretrim) {
+            setResult(
+                RESULT_OK,
+                Intent().putExtra(EXTRA_IN, keep.startUs).putExtra(EXTRA_OUT, keep.endUs).putExtra(EXTRA_ROTATION, rotation),
+            )
+            finish()
+            return
+        }
         if (join) return startJoin()
         val c = LosslessCutter(this, clips[0].uri, vi)
         val list = keeps()
