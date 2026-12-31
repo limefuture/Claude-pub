@@ -65,46 +65,19 @@ def pinch(b):
     for s in(0,1): e(3,47,s); e(3,57,4294967295)
     e(1,330,0); e(0,0,0)
     A('\n'.join(L)); time.sleep(1)
-for f,rot in(('a',0),('b',1)):
-    print('=====',f)
-    A(f'am force-stop hu.videovago; logcat -c; rm -f /sdcard/Movies/Videovago/*; am start -W -n hu.videovago/.EditorActivity -d file:///data/data/hu.videovago/files/{f}.mp4 --ez multi false'); time.sleep(5)
-    d=dump(); print('start',times(d))
-    for k in('btnEndPrev','btnEndPrev','btnStartNext','btnStartNext','btnStartPrev','btnEndNext','btnStartNext'):
-        tap(d,k); print(k,times(dump()))
-    if rot: tap(d,'btnRotate')
-    shot(f+'-edges')
-    vb=d['overlay'][1]
-    if f=='a': pinch(vb); shot('a-pinch'); 
-    if f=='a': A(f'input tap 540 {(vb[1]+vb[3])//2}; input tap 540 {(vb[1]+vb[3])//2}'); time.sleep(1); shot('a-doubletap')
-    tap(d,'btnCrop'); A(f'input swipe 540 {(vb[1]+vb[3])//2} 300 {(vb[1]+vb[3])//2} 600'); time.sleep(2); shot(f+'-crop')
-    tap(d,'btnExport')
-    for _ in range(20):
-        time.sleep(2); d2=dump()
-        if 'T:Kész' in d2 or 'T:Hiba a mentéskor' in d2: break
-    shot(f+'-done')
-    print([k for k in d2 if k.startswith('T:')][:8])
-    A('ls -l /sdcard/Movies/Videovago'); n=A('ls /sdcard/Movies/Videovago').strip().splitlines()
-    if not n: print('NO OUTPUT',A('logcat -d -t 60')); continue
-    o=f'out_{f}.mp4'; sh(f'adb pull "/sdcard/Movies/Videovago/{n[0]}" {o}')
-    print(sh(f'ffprobe -v error -show_entries stream=codec_name,width,height,nb_frames,duration:stream_side_data=rotation -of compact {o}'))
-    w,h=map(int,sh(f'ffprobe -v error -select_streams v -show_entries stream=width,height -of csv=p=0 {o}').strip().split(',')[:2])
-    S,T=vcl(f+'.mp4'),vcl(o); i=S.index(T[0]) if T[0] in S else -1
-    it=iter(S); print('in order, all from source:',all(x in it for x in T))
-    print('CODED PICTURES IDENTICAL:', i>=0 and S[i:i+len(T)]==T,'from',i,'count',len(T),'of',len(S))
-    raw=lambda p,ww:sh(f'ffmpeg -v error -flags unaligned -noautorotate -i {p} -map 0:v -frames:v 1 -vf "{ww}format=gray" -f rawvideo -',b=True)
-    # locate the crop: first frame against source frame i
-    fr=i if i>=0 else 0
-    a=raw(f+'.mp4',f"select=eq(n\\,{fr}),"); c=raw(o,''); hit=None
-    for y in range(0,1080-h+1,2):
-        for x in range(0,1920-w+1,2):
-            if all(a[(y+r)*1920+x:(y+r)*1920+x+w]==c[r*w:r*w+w] for r in(0,h//2,h-1)): hit=(x,y); break
-        if hit: break
-    print('CROP AT',hit)
-    if hit:
-        g=md5(o,'null'); s=md5(f+'.mp4',f'crop={w}:{h}:{hit[0]}:{hit[1]}:exact=1')
-        print('DECODED FRAMES IDENTICAL:',g==s[fr:fr+len(g)],len(g))
-    # does the phone's own decoder/thumbnailer see the crop?
-    if f=='a': tap(d,'btnClose')
-    A('am force-stop hu.videovago'); sh(f'adb push {o} /data/data/hu.videovago/files/o.mp4'); A(f'chown {uid}:{uid} /data/data/hu.videovago/files/o.mp4; restorecon -R /data/data/hu.videovago/files; am start -W -n hu.videovago/.EditorActivity -d file:///data/data/hu.videovago/files/o.mp4 --ez multi true'); time.sleep(5); shot(f+'-reopened')
-    pinch(dump()['overlay'][1]); shot(f+'-reopened-pinch')
-    print('CRASHES:',A('logcat -d -b crash')[-1500:])
+
+def show(f,name,multi='true'):
+    sh(f'adb push {f} /data/data/hu.videovago/files/o.mp4')
+    A(f'am force-stop hu.videovago; logcat -c; chown {uid}:{uid} /data/data/hu.videovago/files/o.mp4; restorecon -R /data/data/hu.videovago/files; am start -W -n hu.videovago/.EditorActivity -d file:///data/data/hu.videovago/files/o.mp4 --ez multi {multi}'); time.sleep(5); shot(name)
+    print(name,sorted(set(re.findall(r'c2\.[a-z0-9.]+(?:avc|h264|hevc)[a-z0-9.]*',A('logcat -d')))))
+for hv in(0,1):
+    n='h265' if hv else 'h264'; src='b0.mp4' if hv else 'a.mp4'
+    for l in(0,578,1312):
+        bsf=f'hevc_metadata=crop_left={l}:crop_right={1312-l}:crop_top=0:crop_bottom=0' if hv else f'h264_metadata=crop_left={l}:crop_right={1312-l}:crop_top=0:crop_bottom=8'
+        sh(f'ffmpeg -y -v error -i {src} -map 0:v -c copy -bsf:v {bsf} t.{n}; ffmpeg -y -v error -r 30 -i t.{n} -c copy -tag:v {"hvc1" if hv else "avc1"} r.mp4')
+        print(sh('ffprobe -v error -show_entries stream=width,height -of csv r.mp4').strip()); show('r.mp4',f'ref-{n}-{l}')
+show('a.mp4','full'); b=dump()['overlay'][1]; pinch(b); shot('z1')
+blk=[x for x in A('getevent -lp').split('add device')[1:] if 'multi_touch_1"' in x][0]; dev=re.search(r'/dev/input/event\d+',blk)[0]
+m=int(re.search(r'POSITION_X.*?max (\d+)',blk)[1])
+one=lambda i:[f'sendevent {dev} {t} {c} {v}' for t,c,v in((3,47,0),(3,57,i),(3,53,m//2),(3,54,int((b[1]+b[3])/2/2280*m)),(1,330,1),(0,0,0),(3,57,4294967295),(1,330,0),(0,0,0))]
+A('\n'.join(one(50)+['sleep 0.08']+one(51))); time.sleep(1); shot('z2-doubletap')

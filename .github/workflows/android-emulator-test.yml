@@ -10,6 +10,10 @@ jobs:
   emu:
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        feature: ["HardwareDecoder", "-HardwareDecoder"]
     env:
       ANDROID_AVD_HOME: /home/runner/avd
     steps:
@@ -31,6 +35,6 @@ jobs:
       - name: Test
         run: |
           export PATH=$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH
-          nohup emulator -avd t -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 -cores 4 > emu.log 2>&1 &
+          nohup emulator -avd t -feature ${{ matrix.feature }} -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 -cores 4 > emu.log 2>&1 &
           timeout 400 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done' || { tail -40 emu.log; exit 1; }
           python3 videovago-android/emutest.py
