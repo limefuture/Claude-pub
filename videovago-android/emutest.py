@@ -72,14 +72,16 @@ G='com.simplemobiletools.gallery.pro'
 def get(u):
     try: return urllib.request.urlopen(urllib.request.Request(u,headers={'User-Agent':'curl/8'}),timeout=60).read()
     except Exception as e: print('GET',u,e)
-j=json.loads(get('https://f-droid.org/api/v1/packages/'+G) or b'{"packages":[]}'); print(j['packages'][:6])
-ok=False
-for v in sorted(j['packages'],key=lambda v:v['versionName']!='6.28.1'):
-    for r in('repo','archive'):
-        b=get(f"https://f-droid.org/{r}/{G}_{v['versionCode']}.apk")
-        if b: open('g.apk','wb').write(b); out=sh('adb install -r g.apk'); print(v['versionName'],out); ok='Success' in out
-        if ok: break
-    if ok: break
+ok=False; urls=[]
+for r in json.loads(get('https://api.github.com/repos/SimpleMobileTools/Simple-Gallery/releases?per_page=100') or b'[]'):
+    urls+=[(r['tag_name']!='6.28.1',a['browser_download_url'],G) for a in r['assets'] if a['name'].endswith('.apk')]
+print('SIMPLE',sorted(urls)[:4])
+F='org.fossify.gallery'
+for v in json.loads(get('https://f-droid.org/api/v1/packages/'+F) or b'{"packages":[]}')['packages'][:3]: urls.append((2,f"https://f-droid.org/repo/{F}_{v['versionCode']}.apk",F))
+for _,u,g in sorted(urls,key=lambda t:int(t[0])):
+    b=get(u)
+    if b: open('g.apk','wb').write(b); out=sh('adb install -r g.apk'); print(u,out); ok='Success' in out
+    if ok: G=g; break
 for q in('READ_MEDIA_VIDEO','READ_MEDIA_IMAGES','READ_EXTERNAL_STORAGE','WRITE_EXTERNAL_STORAGE','POST_NOTIFICATIONS'): sh(f"adb shell pm grant {G} android.permission.{q}",check=False)
 A(f'appops set {G} MANAGE_EXTERNAL_STORAGE allow',check=False)
 sh('cp a.mp4 egy.mp4; ffmpeg -y -v error -f lavfi -i smptebars=s=1920x1080:r=30:d=4 -pix_fmt yuv420p -c:v libx264 ketto.mp4')
@@ -90,7 +92,7 @@ A('am start -W -n hu.videovago/.MainActivity'); time.sleep(3); shot('main'); d=d
 A('input swipe 5 1200 800 1200 300'); time.sleep(2); d=dump()
 if not any('Gallery' in k for k in d): A('input tap 72 190'); time.sleep(2)
 shot('drawer'); d=texts()
-k=[k for k in d if k.startswith('T:') and 'Gallery' in k]
+k=[k for k in d if k.startswith('T:') and ('Gallery' in k)]
 print('GALLERY IN MENU',k)
 if k:
     tap(d,k[0]); time.sleep(6); shot('gallery'); print('FOCUS',A('dumpsys activity activities | grep -m2 -i resumedactivity')); d=texts()
