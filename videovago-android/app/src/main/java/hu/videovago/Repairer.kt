@@ -45,20 +45,20 @@ class Repairer(private val ctx: Context) {
             else -> null
         }
         var sound = if (info.audioTrack < 0) null else SoundFiller.check(ctx, src, info.audioTrack) { cancelled }
-        if (sound == null && report.emptySound) sound = SoundFiller.Check(0, 0, emptyList())
+        if (sound == null && report.emptySound) sound = SoundFiller.Check(0, 0, 0, emptyList())
         text += if (sound == null) ", no sound" else ", sound ${info.audioMime} ${info.audioRate}/${info.audioChannels} " +
-            "samples ${sound.samples}, first ${sound.firstUs} (picture $first), holes ${sound.holes.size} ${sound.holes.take(6)}"
+            "samples ${sound.samples}, first ${sound.firstUs} (picture $first), last ${sound.lastUs} of ${info.durationUs}, holes ${sound.holes.size} ${sound.holes.take(6)}"
         val filler = if (info.audioTrack < 0) null else SoundFiller.of(ctx, src, info.audioTrack)
         if (filler == null) text += ", sound can't be filled"
+        // a copy must not lose sound that is there but can't be read
+        val lost = info.soundFault != null && !report.emptySound
+        if (lost) text += ", sound: ${info.soundFault}"
         // holes can only be filled in a known format
-        val bad = fault(sound, first).takeIf { filler != null || sound?.samples == 0 }
+        val bad = fault(sound, first).takeIf { !lost && (filler != null || sound?.samples == 0) }
 
         val check = if (info.videoMime != LosslessCrop.AVC) null
         else OpenStarts.inFile(ctx, src, info.videoTrack, { cancelled }) { onProgress(0.3f * it / length) }
         if (check != null) text += ", ${check.text}"
-        // a copy must not lose sound that is there but can't be read
-        val lost = info.soundUnreadable && !report.emptySound
-        if (lost) text += ", sound unreadable"
         val plan = check?.plan?.takeIf { !lost } ?: OpenStarts.NONE
         if (plan.times.isNotEmpty() || bad != null) {
             val cutter = LosslessCutter(ctx, src, info)

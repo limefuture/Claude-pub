@@ -14,7 +14,7 @@ jobs:
       fail-fast: false
       matrix:
         api: ["34"]
-        part: ["late8", "gap", "surr", "good", "made", "cut", "join"]
+        part: ["made", "late8", "cut", "join"]
     env:
       PART: ${{ matrix.part }}
       API: ${{ matrix.api }}

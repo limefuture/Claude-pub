@@ -34,7 +34,7 @@ class SoundFiller private constructor(private val frame: ByteArray, private val 
     }
 
     /** What a whole sound track looks like. */
-    class Check(val samples: Int, val firstUs: Long, val holes: List<Pair<Long, Long>>)
+    class Check(val samples: Int, val firstUs: Long, val lastUs: Long, val holes: List<Pair<Long, Long>>)
 
     companion object {
         /** Shorter holes are normal: players bridge them. */
@@ -113,7 +113,7 @@ class SoundFiller private constructor(private val frame: ByteArray, private val 
                     prev = t
                     ex.advance()
                 }
-                return Check(n, first, holes)
+                return Check(n, first, prev, holes)
             } finally {
                 ex.release()
             }

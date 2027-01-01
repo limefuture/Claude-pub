@@ -46,8 +46,8 @@ class VideoInfo(
     val audioChannels: Int,
     /** Plain AAC-LC, the kind every phone's encoder produces. */
     val audioIsLc: Boolean,
-    /** There is a sound track, but Android can't read it (or it is empty); treated as no sound. */
-    val soundUnreadable: Boolean = false,
+    /** Android can't read all of the sound, in words; without any readable sound [audioTrack] is -1. */
+    val soundFault: String? = null,
 )
 
 /**
@@ -419,13 +419,8 @@ class LosslessCutter(
                     else if (at < 0 && mime.startsWith("audio/")) at = i
                 }
                 require(vt >= 0) { "Nincs videósáv a fájlban." }
-                // some fragmented files: the track is listed, but not a single sample comes out
-                val unreadable = at >= 0 && MediaExtractor().run {
-                    try { setDataSource(ctx, uri, null); selectTrack(at); sampleTrackIndex < 0 } finally { release() }
-                }
-                if (unreadable) at = -1
                 val vf = ex.getTrackFormat(vt)
-                val af = if (at >= 0) ex.getTrackFormat(at) else null
+                var af = if (at >= 0) ex.getTrackFormat(at) else null
 
                 val mmr = MediaMetadataRetriever()
                 var rotation = 0
@@ -470,6 +465,22 @@ class LosslessCutter(
                 // the stated length can leave out the end when the first picture doesn't come at zero
                 if (fps > 1) durationUs = max(durationUs, lastT + (1_000_000 / fps).toLong())
 
+                // In some fragmented files the extractor gives up on the sound early, or at once.
+                var soundFault: String? = null
+                if (at >= 0) {
+                    val s = SoundFiller.check(ctx, uri, at) { false }
+                    val stated = if (af!!.containsKey(MediaFormat.KEY_DURATION)) af.getLong(MediaFormat.KEY_DURATION) else 0L
+                    if (s.samples == 0) {
+                        soundFault = "nem olvasható"
+                        at = -1
+                        af = null
+                    } else if (s.lastUs + 1_000_000 < durationUs && (s.lastUs + 1_000_000 < stated || runCatching {
+                            ctx.contentResolver.openFileDescriptor(uri, "r")!!.use { Mp4Timing.fragmented(it.fileDescriptor) }
+                        }.getOrDefault(false))) {
+                        soundFault = "csak ${fmt(s.lastUs)}-ig olvasható"
+                    }
+                }
+
                 val mime = vf.getString(MediaFormat.KEY_MIME) ?: "?"
                 val width = vf.getInteger(MediaFormat.KEY_WIDTH)
                 val height = vf.getInteger(MediaFormat.KEY_HEIGHT)
@@ -484,9 +495,10 @@ class LosslessCutter(
                 val highDepth = transfer == MediaFormat.COLOR_TRANSFER_HLG || transfer == MediaFormat.COLOR_TRANSFER_ST2084 ||
                     LosslessCrop.supports(mime) &&
                     runCatching { LosslessCrop.isHighBitDepth(mime, configOf(vf)) }.getOrDefault(false)
-                fun audioInt(k: String) = if (af != null && af.containsKey(k)) af.getInteger(k) else 0
-                val audioLc = af != null && af.getString(MediaFormat.KEY_MIME) == MediaFormat.MIMETYPE_AUDIO_AAC &&
-                    configOf(af).firstOrNull()?.let { (it.toInt() and 0xff) shr 3 == 2 } == true
+                val sf = af
+                fun audioInt(k: String) = if (sf != null && sf.containsKey(k)) sf.getInteger(k) else 0
+                val audioLc = sf != null && sf.getString(MediaFormat.KEY_MIME) == MediaFormat.MIMETYPE_AUDIO_AAC &&
+                    configOf(sf).firstOrNull()?.let { (it.toInt() and 0xff) shr 3 == 2 } == true
 
                 return VideoInfo(
                     name = name,
@@ -497,7 +509,7 @@ class LosslessCutter(
                     rotation = ((rotation % 360) + 360) % 360,
                     fps = fps,
                     videoMime = mime,
-                    audioMime = af?.getString(MediaFormat.KEY_MIME),
+                    audioMime = sf?.getString(MediaFormat.KEY_MIME),
                     videoTrack = vt,
                     audioTrack = at,
                     keyframes = keys.sorted().toLongArray(),
@@ -507,7 +519,7 @@ class LosslessCutter(
                     audioRate = audioInt(MediaFormat.KEY_SAMPLE_RATE),
                     audioChannels = audioInt(MediaFormat.KEY_CHANNEL_COUNT),
                     audioIsLc = audioLc,
-                    soundUnreadable = unreadable,
+                    soundFault = soundFault,
                 )
             } finally {
                 ex.release()

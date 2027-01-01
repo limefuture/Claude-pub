@@ -1066,7 +1066,7 @@ class EditorActivity : Activity() {
                     text = "${i + 1}. ${c.info.name}\n$size, ${t(c.lengthUs)}" +
                         (if (c.trimmed) " (elővágva, eredetileg ${t(c.info.durationUs)})" else "") +
                         (if (diff != null) "\nEltér: $diff" else "") +
-                        (if (c.info.soundUnreadable) "\n⚠️ A hangja nem olvasható, hang nélkül kerül be." else "")
+                        (c.info.soundFault?.let { "\n⚠️ A hangja $it, a hiányzó rész néma lesz." } ?: "")
                 }
                 rows.addView(label)
                 fun button(icon: Int, turn: Float, hint: String, on: Boolean, act: () -> Unit) {
@@ -1214,7 +1214,7 @@ class EditorActivity : Activity() {
                 "Felbontás: ${vi.width}×${vi.height}\n" +
                     "Képkocka/mp: " + String.format(Locale.US, "%.2f", vi.fps) + "\n" +
                     "Videó: ${vi.videoMime}\n" +
-                    "Hang: ${vi.audioMime ?: if (vi.soundUnreadable) "nem olvasható" else "nincs"}\n" +
+                    "Hang: ${listOfNotNull(vi.audioMime, vi.soundFault).joinToString(", ").ifEmpty { "nincs" }}\n" +
                     "Hossz: ${t(vi.durationUs)}\n" +
                     (if (vi.sizeBytes > 0) "Méret: " + String.format(Locale.US, "%.1f MB", vi.sizeBytes / 1e6) + "\n" else "") +
                     (if (vi.rotation != 0) "Tárolt forgatás: ${vi.rotation}°\n" else "") +
@@ -1431,7 +1431,9 @@ class EditorActivity : Activity() {
                 }
             }
             if (skipped.isNotEmpty()) append("\n\nKimaradt: ${skipped.joinToString()} (az MP4 nem támogatja).")
-            if (clips.any { it.info.soundUnreadable }) append("\n\n⚠️ Az eredeti videó hangját az Android nem tudta kiolvasni, ezért a mentett videó hang nélküli. Az eredetit ne töröld le!")
+            clips.firstOrNull { it.info.soundFault != null }?.let {
+                append("\n\n⚠️ Az eredeti videó hangja az Androiddal ${it.info.soundFault}, a hiányzó rész néma lett. Az eredetit ne töröld le!")
+            }
         }
         AlertDialog.Builder(this)
             .setTitle("Kész")

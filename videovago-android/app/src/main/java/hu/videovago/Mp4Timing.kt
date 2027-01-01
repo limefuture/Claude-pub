@@ -43,7 +43,7 @@ object Mp4Timing {
                 val (skipped, pictures, text) = fixMoov(moov)
                 val changed = !before.contentEquals(moov.array())
                 if (changed && !dryRun) write(FileOutputStream(fd).channel, moov, pos)
-                return Report(changed, skipped, pictures, "$text, tracks $tracks", tracks.any { it.startsWith("soun 0 ") })
+                return Report(changed, skipped, pictures, "$text, tracks $tracks", tracks.any { it.startsWith("soun 0 ") || it.startsWith("soun null ") })
             }
             pos += len
         }
@@ -69,6 +69,22 @@ object Mp4Timing {
             }
             "$kind $samples ${"%.3f".format(java.util.Locale.US, length)}s edits $edits"
         }
+    }
+
+    /** The index is spread over the file (moof boxes), as in downloaded or streamed videos. */
+    fun fragmented(fd: FileDescriptor): Boolean {
+        val inp = FileInputStream(fd).channel
+        val size = inp.size()
+        var pos = 0L
+        while (pos + 16 <= size) {
+            val h = read(inp, pos, 16)
+            if (h.getInt(4) == 0x6d6f6f66) return true
+            val len = h.getInt(0).toLong() and 0xffffffffL
+            pos += if (len == 1L) h.getLong(8) else len
+            if (len == 0L || pos < 0) return false
+            if (len != 1L && len < 8) return false
+        }
+        return false
     }
 
     private fun nothing(text: String) = Report(false, 0, 0, text)
