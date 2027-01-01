@@ -45,7 +45,7 @@ X='-c:v libx264 -bf 1 -b_strategy 0 -sc_threshold 0 -g 48 -keyint_min 48 -x264-p
 H='-c:v libx265 -tag:v hvc1 -x265-params bframes=1:b-adapt=0:scenecut=0:keyint=48:min-keyint=48:open-gop=1:log-level=error'
 mko('avc_open',X); mko('avc_idr4',X+' -forced-idr 1 -force_key_frames 4.004'); mko('avc_closed',X.replace('open-gop=1','open-gop=0')); mko('hevc_open',H)
 def nals(f,hevc):
-    sh(f'ffmpeg -y -v error -i {f} -map 0:v -c copy -bsf:v {"hevc" if hevc else "h264"}_mp4toannexb n.bin'); b=open('n.bin','rb').read()
+    sh(f'ffmpeg -y -v error -i {f} -map 0:v -c copy -bsf:v {"hevc" if hevc else "h264"}_mp4toannexb -f {"hevc" if hevc else "h264"} n.bin'); b=open('n.bin','rb').read()
     return [(b[m.end()]>>1&63) if hevc else b[m.end()]&31 for m in re.finditer(b'\0\0\1',b)]
 def exo(f):
     """what an edit-list aware player that restarts at a sync sample would drop"""
