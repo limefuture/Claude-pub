@@ -196,23 +196,15 @@ class LosslessCutter(
                 val segLen = seg.endUs - seg.startUs
                 // Lossless cuts can only start on a keyframe.
                 vEx = Seek.video(ctx, src, info.videoTrack, vEx, seg.startUs, info.keyframes)
-                var baseUs = -1L
-                while (true) {
-                    val t = vEx.sampleTime
-                    if (t < 0) break
-                    if (vEx.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0) {
-                        baseUs = t; break
-                    }
-                    vEx.advance()
-                }
-                if (baseUs < 0) continue
+                if (vEx.ended) continue
+                val baseUs = vEx.sampleTime
                 aEx = aEx?.let { Seek.audio(ctx, src, info.audioTrack, it, baseUs) }
 
                 var vDone = false
                 var aDone = aEx == null
                 var vEnd = 0L       // end of written video, relative to baseUs
                 var aEnd = 0L
-                var prevAudioIn = -1L
+                var prevAudioIn = Long.MAX_VALUE
                 var audioDur = 0L
 
                 while (!vDone || !aDone) {
@@ -220,11 +212,11 @@ class LosslessCutter(
                     val vt = if (vDone) Long.MAX_VALUE else vEx.sampleTime
                     // Stop at the first frame (decode order) shown at/after the end point:
                     // every frame before it only references earlier frames, so the tail decodes cleanly.
-                    if (!vDone && (vt < 0 || (vt >= seg.endUs && vt > baseUs))) {
+                    if (!vDone && (vEx.ended || (vt >= seg.endUs && vt > baseUs))) {
                         vDone = true; continue
                     }
                     val at = if (aDone) Long.MAX_VALUE else aEx!!.sampleTime
-                    if (!aDone && (at < 0 || at >= seg.endUs)) {
+                    if (!aDone && (aEx!!.ended || at >= seg.endUs)) {
                         aDone = true; continue
                     }
                     val silent = { b: ByteArray, us: Long ->
@@ -250,7 +242,7 @@ class LosslessCutter(
                         vEx.advance()
                     } else {
                         val ex = aEx!!
-                        if (prevAudioIn >= 0 && at > prevAudioIn) audioDur = at - prevAudioIn
+                        if (at > prevAudioIn) audioDur = at - prevAudioIn
                         prevAudioIn = at
                         if (at >= baseUs) {
                             val out = at - baseUs + accUs
@@ -448,8 +440,8 @@ class LosslessCutter(
                 var count = 0
                 var lastT = 0L
                 while (true) {
+                    if (ex.ended) break
                     val t = ex.sampleTime
-                    if (t < 0) break
                     if (ex.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0) keys.add(t)
                     lastT = max(lastT, t)
                     count++

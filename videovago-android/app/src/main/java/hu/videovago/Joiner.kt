@@ -159,7 +159,7 @@ class Joiner(private val ctx: Context, private val plan: JoinPlan, private val k
                     val keys = if (part in plan.reencode) LongArray(0) else part.clip.info.keyframes
                     vEx = Seek.video(ctx, v.uri, vTrack, vEx, v.startUs, keys)
                     val base = vEx.sampleTime
-                    if (base < 0) return@forEachIndexed
+                    if (vEx.ended) return@forEachIndexed
                     // a copied part starts at its keyframe, so its sound does too
                     val a = audio?.get(i)
                     val aBase = if (a != null && a.uri == v.uri) base else a?.startUs ?: 0L
@@ -169,13 +169,13 @@ class Joiner(private val ctx: Context, private val plan: JoinPlan, private val k
                     var vDone = false
                     var aDone = aEx == null
                     var end = 0L
-                    var prevA = -1L
+                    var prevA = Long.MAX_VALUE
                     while (!vDone || !aDone) {
                         if (cancelled) throw LosslessCutter.Cancelled()
                         val vt = vEx.sampleTime
-                        if (!vDone && (vt < 0 || (vt >= v.endUs && vt > base))) { vDone = true; continue }
+                        if (!vDone && (vEx.ended || (vt >= v.endUs && vt > base))) { vDone = true; continue }
                         val at = aEx?.sampleTime ?: -1L
-                        if (!aDone && (at < 0 || at >= a!!.endUs)) { aDone = true; continue }
+                        if (!aDone && (aEx!!.ended || at >= a!!.endUs)) { aDone = true; continue }
                         val silent = { b: ByteArray, us: Long -> w.write(outA, b, us); lastAudio = us }
                         if (!vDone && (aDone || vt - base <= at - aBase)) {
                             filler?.fill(if (aDone) Long.MAX_VALUE else at - aBase + accUs, vt - base + accUs, silent)
@@ -194,7 +194,7 @@ class Joiner(private val ctx: Context, private val plan: JoinPlan, private val k
                                 filler?.real(out)
                                 w.copy(aEx!!, outA, out, null, "")
                                 lastAudio = out
-                                if (prevA in 0 until at) end = max(end, at - aBase + (at - prevA))
+                                if (at > prevA) end = max(end, at - aBase + (at - prevA))
                             }
                             prevA = at
                             aEx!!.advance()

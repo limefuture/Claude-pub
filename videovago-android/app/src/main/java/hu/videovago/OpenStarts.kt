@@ -28,11 +28,11 @@ object OpenStarts {
             for (s in starts.distinct()) {
                 ex = Seek.video(ctx, uri, track, ex, s, keys)
                 val base = ex.sampleTime
-                if (base < 0 || base in times || AvcStart.isIdr(read(ex)) != false) continue
+                if (ex.ended || base in times || AvcStart.isIdr(read(ex)) != false) continue
                 // a hole from skipped pictures shows up right behind the keyframe
                 val c = AvcStart().also { it.headers(headers) }
                 var n = 0
-                while (n < 24 && ex.sampleTime >= 0) {
+                while (n < 24 && !ex.ended) {
                     if (ex.sampleTime >= base) {
                         c.convert(read(ex), n == 0)
                         n++
@@ -74,7 +74,7 @@ object OpenStarts {
                     gaps = gaps || c?.gap == true
                 }
             }
-            while (ex.sampleTime >= 0) {
+            while (!ex.ended) {
                 if (cancelled()) throw LosslessCutter.Cancelled()
                 val t = ex.sampleTime
                 if (ex.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0) {

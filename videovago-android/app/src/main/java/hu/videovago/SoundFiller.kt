@@ -51,7 +51,7 @@ class SoundFiller private constructor(private val frame: ByteArray, private val 
                 // some containers hand out several frames at once
                 ex.selectTrack(track)
                 val t = ArrayList<Long>()
-                while (t.size < 8 && ex.sampleTime >= 0) { t += ex.sampleTime; ex.advance() }
+                while (t.size < 8 && !ex.ended) { t += ex.sampleTime; ex.advance() }
                 val step = t.zipWithNext { a, b -> b - a }.filter { it > 0 }.minOrNull()
                 if (step != null && step > us * 2.5) return null
                 SoundFiller(bytes, us)
@@ -106,7 +106,7 @@ class SoundFiller private constructor(private val frame: ByteArray, private val 
                 var first = 0L
                 var prev = -1L
                 val holes = ArrayList<Pair<Long, Long>>()
-                while (ex.sampleTrackIndex >= 0) {
+                while (!ex.ended) {
                     if (cancelled()) throw LosslessCutter.Cancelled()
                     val t = ex.sampleTime
                     if (n++ == 0) first = t else if (t - prev > HOLE_US) holes += prev to t
@@ -120,6 +120,12 @@ class SoundFiller private constructor(private val frame: ByteArray, private val 
         }
     }
 }
+
+/**
+ * No more samples. A negative sampleTime doesn't mean that: sound usually begins a little before
+ * zero, and taking that for the end used to lose the sound of cuts from the very beginning.
+ */
+val MediaExtractor.ended get() = sampleTrackIndex < 0
 
 /**
  * Seeking that can be relied on. In fragmented MP4 files (typical for downloaded videos)
@@ -146,21 +152,21 @@ object Seek {
      */
     fun video(ctx: Context, uri: Uri, track: Int, ex: MediaExtractor, startUs: Long, keys: LongArray): MediaExtractor {
         ex.seekTo(startUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
-        while (ex.sampleTime >= 0 && !ex.onKey()) ex.advance()
+        while (!ex.ended && !ex.onKey()) ex.advance()
         if (keys.isEmpty()) return ex
         val want = LosslessCutter.prevKey(keys, startUs)
-        fun there(e: MediaExtractor) = e.onKey() && e.sampleTime in want - 1000..want + 1000
+        fun there(e: MediaExtractor) = !e.ended && e.onKey() && e.sampleTime in want - 1000..want + 1000
         if (there(ex)) return ex
         ex.release()
         val fresh = open(ctx, uri, track)
-        while (fresh.sampleTime >= 0 && !there(fresh)) fresh.advance()
+        while (!fresh.ended && !there(fresh)) fresh.advance()
         return fresh
     }
 
     /** Stands on a sample at or before [baseUs], or on the first one of the track. */
     fun audio(ctx: Context, uri: Uri, track: Int, ex: MediaExtractor, baseUs: Long): MediaExtractor {
         ex.seekTo(baseUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
-        if (ex.sampleTime in 0..baseUs + 30_000) return ex
+        if (!ex.ended && ex.sampleTime <= baseUs + 30_000) return ex
         ex.release()
         return open(ctx, uri, track)
     }

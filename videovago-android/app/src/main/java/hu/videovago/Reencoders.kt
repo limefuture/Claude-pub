@@ -97,7 +97,7 @@ class VideoReencoder(
                 if (System.nanoTime() - lastWork > 20_000_000_000L) throw IOException("A videó átalakítása elakadt.")
                 if (!fed) {
                     // pictures shown before the first keyframe can't be decoded
-                    if (avc != null) while (ex.sampleTime >= 0 && ex.sampleTime < open.times.first()) ex.advance()
+                    if (avc != null) while (!ex.ended && ex.sampleTime < open.times.first()) ex.advance()
                     val i = d.dequeueInputBuffer(2_000)
                     if (i >= 0) {
                         val buf = d.getInputBuffer(i)!!
