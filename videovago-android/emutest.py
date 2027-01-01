@@ -106,6 +106,7 @@ def play(f,name):
     pos=[]
     for k in range(4): pos.append((round(time.time()%100,1),bar(name+'-x')))
     print('  GALLERY shows source second:',pos); print('   ',[l for l in A('logcat -d').splitlines() if re.search('ExoPlayer|AtomParsers|Mp4',l)][-4:])
+    print('  CODEC',set(re.findall(r'c2\.[a-z0-9.]+(?:avc|h264|hevc)[a-z.]*',A('logcat -d'))))
     print('   focus',A('dumpsys activity activities | grep -m1 ResumedActivity').strip()[-70:])
 
 
@@ -144,7 +145,7 @@ else:
     N=('bad_all','bad_start','bad_pyr'); A('mkdir -p /sdcard/DCIM/Rossz')
     for f in N: play(f+'.mp4','before_'+f)
     for f in N:
-        print('-----',f); A(f'rm -rf /sdcard/Movies/Videovago/* /sdcard/DCIM/*.mp4 /sdcard/Download/*; input keyevent 3'); sh(f'adb push {f}.mp4 /sdcard/Download/{f}.mp4'); A(f'content call --uri content://media --method scan_file --arg /sdcard/Download/{f}.mp4 >/dev/null')
+        print('-----',f); A(f'rm -rf /sdcard/Movies/Videovago/* /sdcard/DCIM/*.mp4 /sdcard/DCIM/Rossz/*; input keyevent 3'); sh(f'adb push {f}.mp4 /sdcard/DCIM/Rossz/{f}.mp4'); A(f'content call --uri content://media --method scan_file --arg /sdcard/DCIM/Rossz/{f}.mp4 >/dev/null')
         A('am force-stop hu.videovago; am start -W -n hu.videovago/.MainActivity'); time.sleep(2); tap(dump(),'tileRepair'); d=dump(); tap(d,[k for k in d if k.upper()=='T:VIDEÓK KIVÁLASZTÁSA'][0]); time.sleep(4)
         d=dump(); q=[k for k in d if k.startswith('T:') and f in k]
         if not q: print('NOT IN PICKER',[k for k in d if k.startswith('T:')]); shot('picker_'+f); continue
