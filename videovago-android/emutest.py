@@ -137,7 +137,7 @@ else:
         sh(f"ffmpeg -y -v error -i {src}.mp4 -map 0 -c copy -copyts -bsf:v 'noise=drop=lt(pts\\,{k*1001})' -bsf:a 'noise=drop=lt(pts\\,{k*2002})' o1.mkv; ffmpeg -y -v error -i o1.mkv -c copy -avoid_negative_ts make_zero {dst}.mp4") 
         print(dst,'pictures',len(F(dst+'.mp4')),'NALs',nals(dst+'.mp4',False)[:6],sh(f'ffprobe -v error -show_entries packet=pts_time,flags -select_streams v -read_intervals %+#4 -of csv=p=0 {dst}.mp4').split())
     old('avc_open','bad_all',48); old('avc_idr4','bad_start',48); old('avc_pyr','bad_pyr',48)
-    N=('bad_all','bad_start','bad_pyr'); A('mkdir -p /sdcard/DCIM/Rossz')
+    N=(os.environ['PART'],); A('mkdir -p /sdcard/DCIM/Rossz')
     for f in N: play(f+'.mp4','before_'+f)
     for f in N:
         print('-----',f)
