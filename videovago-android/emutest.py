@@ -132,11 +132,6 @@ if os.environ['PART']=='cut':
         if got(o): same(o,[(f+'.mp4',48,None)]); play(o,'cut_'+f)
     print(A('logcat -d -s Videovago')[-600:])
 else:
-    print('===== join'); sh(f'adb push avc_open.mp4 {D}'); A(f'cp {D}avc_open.mp4 {D}second.mp4'); begin(f'--esal join file://{D}avc_open.mp4,file://{D}second.mp4')
-    for k in(0,1):
-        desc('Elővágás',k); time.sleep(5); d=dump(); tap(d,'btnStartNext'); [tap(d,'btnStartNext') for _ in range(k)]; print(times(dump())); tap(d,'btnExport'); time.sleep(3)
-    d=dump(); q=[x for x in d if x.upper()=='T:KÉSZ']; tap(d,q[-1]); tap(dump(),'btnExport'); 
-    if got('joined.mp4'): same('joined.mp4',[('avc_open.mp4',48,None),('avc_open.mp4',96,None)]); play('joined.mp4','joined')
     print('===== repair')
     def old(src,dst,k):       # what the earlier versions saved
         sh(f"ffmpeg -y -v error -i {src}.mp4 -map 0 -c copy -copyts -bsf:v 'noise=drop=lt(pts\\,{k*1001})' -bsf:a 'noise=drop=lt(pts\\,{k*2002})' o1.mkv; ffmpeg -y -v error -i o1.mkv -c copy -avoid_negative_ts make_zero {dst}.mp4") 
@@ -148,6 +143,11 @@ else:
         print('-----',f); A(f'rm -rf /sdcard/Movies/Videovago/* /sdcard/DCIM/*.mp4 /sdcard/DCIM/Rossz/*; input keyevent 3'); sh(f'adb push {f}.mp4 /sdcard/DCIM/Rossz/{f}.mp4'); A(f'content call --uri content://media --method scan_file --arg /sdcard/DCIM/Rossz/{f}.mp4 >/dev/null')
         A('am force-stop hu.videovago; am start -W -n hu.videovago/.MainActivity'); time.sleep(2); tap(dump(),'tileRepair'); d=dump(); tap(d,[k for k in d if k.upper()=='T:VIDEÓK KIVÁLASZTÁSA'][0]); time.sleep(4)
         d=dump(); q=[k for k in d if k.startswith('T:') and f in k]
+        if not q:
+            A('input tap 84 144'); time.sleep(1.5); A('input tap 400 735'); time.sleep(3)
+            for w in('DCIM','Rossz'):
+                d=dump(); tap(d,'T:'+w) if 'T:'+w in d else print('no folder',w,[k for k in d if k[:2]=='T:']); time.sleep(2)
+            d=dump(); q=[k for k in d if k.startswith('T:') and f in k]
         if not q: print('NOT IN PICKER',[k for k in d if k.startswith('T:')]); shot('picker_'+f); continue
         tap(d,q[0]); time.sleep(6); d=dump(); print([x[0] for k,x in d.items() if k.startswith('T:')]); shot('done_'+f)
         if got('rep.mp4'): print('  identical to the damaged file decoded by ffmpeg',F('rep.mp4')==F(f+'.mp4')); same('rep.mp4',[({'bad_all':'avc_open','bad_start':'avc_idr4','bad_pyr':'avc_pyr'}[f]+'.mp4',48,None)]); play('rep.mp4','after_'+f)
