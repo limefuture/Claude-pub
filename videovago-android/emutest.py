@@ -140,15 +140,12 @@ else:
     N=('bad_all','bad_start','bad_pyr'); A('mkdir -p /sdcard/DCIM/Rossz')
     for f in N: play(f+'.mp4','before_'+f)
     for f in N:
-        print('-----',f); A(f'rm -rf /sdcard/Movies/Videovago/* /sdcard/DCIM/*.mp4 /sdcard/DCIM/Rossz/*; input keyevent 3'); sh(f'adb push {f}.mp4 /sdcard/DCIM/Rossz/{f}.mp4'); A(f'content call --uri content://media --method scan_file --arg /sdcard/DCIM/Rossz/{f}.mp4 >/dev/null')
+        print('-----',f)
         A('am force-stop hu.videovago; am start -W -n hu.videovago/.MainActivity'); time.sleep(2); tap(dump(),'tileRepair'); d=dump(); tap(d,[k for k in d if k.upper()=='T:VIDEÓK KIVÁLASZTÁSA'][0]); time.sleep(4)
         d=dump(); q=[k for k in d if k.startswith('T:') and f in k]
-        if not q:
-            A('input tap 84 144'); time.sleep(1.5); A('input tap 400 735'); time.sleep(3)
-            for w in('DCIM','Rossz'):
-                d=dump(); tap(d,'T:'+w) if 'T:'+w in d else print('no folder',w,[k for k in d if k[:2]=='T:']); time.sleep(2)
-            d=dump(); q=[k for k in d if k.startswith('T:') and f in k]
+        if not q: A('input swipe 540 1500 540 800 500'); time.sleep(1.5); d=dump(); q=[k for k in d if k.startswith('T:') and f in k]
         if not q: print('NOT IN PICKER',[k for k in d if k.startswith('T:')]); shot('picker_'+f); continue
         tap(d,q[0]); time.sleep(6); d=dump(); print([x[0] for k,x in d.items() if k.startswith('T:')]); shot('done_'+f)
-        if got('rep.mp4'): print('  identical to the damaged file decoded by ffmpeg',F('rep.mp4')==F(f+'.mp4')); same('rep.mp4',[({'bad_all':'avc_open','bad_start':'avc_idr4','bad_pyr':'avc_pyr'}[f]+'.mp4',48,None)]); play('rep.mp4','after_'+f)
+        n=[x for x in A('ls /sdcard/Movies/Videovago').split() if f in x]; print(n); sh(f'adb pull /sdcard/Movies/Videovago/{n[0]} rep.mp4') if n else None
+        if n: print('  identical to the damaged file decoded by ffmpeg',F('rep.mp4')==F(f+'.mp4')); same('rep.mp4',[({'bad_all':'avc_open','bad_start':'avc_idr4','bad_pyr':'avc_pyr'}[f]+'.mp4',48,None)]); play('rep.mp4','after_'+f)
 print('CRASHES:',A('logcat -d -b crash')[-1500:])
