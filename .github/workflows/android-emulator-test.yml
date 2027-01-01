@@ -13,8 +13,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        feature: ["HardwareDecoder"]
+        api: ["30", "33", "34", "35"]
     env:
+      API: ${{ matrix.api }}
       ANDROID_AVD_HOME: /home/runner/avd
     steps:
       - uses: actions/checkout@v4
@@ -27,14 +28,14 @@ jobs:
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
           (sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg) > apt.log 2>&1 &
           SM=$(ls -d $ANDROID_HOME/cmdline-tools/*/bin/sdkmanager | tail -1); BIN=$(dirname $SM)
-          yes | $SM "platform-tools" "emulator" "system-images;android-34;google_apis;x86_64" > sdk.log 2>&1 || tail -20 sdk.log
+          yes | $SM "platform-tools" "emulator" "system-images;android-${{ matrix.api }};google_apis;x86_64" > sdk.log 2>&1 || tail -20 sdk.log
           mkdir -p $ANDROID_AVD_HOME
-          echo no | $BIN/avdmanager create avd -n t -k "system-images;android-34;google_apis;x86_64" --force > avd.log 2>&1 || tail avd.log
+          echo no | $BIN/avdmanager create avd -n t -k "system-images;android-${{ matrix.api }};google_apis;x86_64" --force > avd.log 2>&1 || tail avd.log
           wait
           (cd videovago-android && chmod +x gradlew && ./gradlew --no-daemon -q assembleRelease)
       - name: Test
         run: |
           export PATH=$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH
-          nohup emulator -avd t -feature ${{ matrix.feature }} -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 -cores 4 > emu.log 2>&1 &
+          nohup emulator -avd t -feature HardwareDecoder -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 -cores 4 > emu.log 2>&1 &
           timeout 400 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done' || { tail -40 emu.log; exit 1; }
           python3 videovago-android/emutest.py
