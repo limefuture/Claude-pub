@@ -22,7 +22,7 @@ object Mp4Timing {
      * @property skipped pictures an ExoPlayer based player would leave out at the beginning
      * @property changed whether the index needs (or got) a correction
      */
-    class Report(val changed: Boolean, val skipped: Int, val pictures: Int, val text: String)
+    class Report(val changed: Boolean, val skipped: Int, val pictures: Int, val text: String, val emptySound: Boolean = false)
 
     /** Looks at the index, and corrects it unless [dryRun]. */
     fun fix(fd: FileDescriptor, dryRun: Boolean = false): Report {
@@ -39,14 +39,36 @@ object Mp4Timing {
                 if (len > 256L * 1024 * 1024) return nothing("index too large")
                 val moov = read(inp, pos, len.toInt())
                 val before = moov.array().copyOf()
+                val tracks = runCatching { tracks(moov) }.getOrDefault(emptyList())
                 val (skipped, pictures, text) = fixMoov(moov)
                 val changed = !before.contentEquals(moov.array())
                 if (changed && !dryRun) write(FileOutputStream(fd).channel, moov, pos)
-                return Report(changed, skipped, pictures, text)
+                return Report(changed, skipped, pictures, "$text, tracks $tracks", tracks.any { it.startsWith("soun 0 ") })
             }
             pos += len
         }
         return nothing("no index")
+    }
+
+    /** One line per track: kind, samples, length in seconds, edits (length, start). */
+    private fun tracks(b: ByteBuffer): List<String> {
+        val moov = boxes(b, 0, b.limit()).first()
+        return boxes(b, moov.body, moov.end).filter { it.type == "trak" }.mapNotNull { trak ->
+            val mdia = child(b, trak, "mdia") ?: return@mapNotNull null
+            val kind = child(b, mdia, "hdlr")?.let { String(b.array(), it.body + 8, 4, Charsets.ISO_8859_1) }
+            val samples = child(b, mdia, "minf")?.let { child(b, it, "stbl") }?.let { child(b, it, "stsz") }?.let { b.getInt(it.body + 8) }
+            val length = child(b, mdia, "mdhd")?.let {
+                if (b.get(it.body).toInt() == 1) b.getLong(it.body + 24).toDouble() / b.getInt(it.body + 20)
+                else b.getInt(it.body + 16).toDouble() / b.getInt(it.body + 12)
+            }
+            val edits = child(b, trak, "edts")?.let { child(b, it, "elst") }?.let { e ->
+                if (b.get(e.body).toInt() == 1) listOf("long")
+                else (0 until b.getInt(e.body + 4).coerceIn(0, minOf(5, (e.end - e.body - 8) / 12))).map {
+                    "${b.getInt(e.body + 8 + it * 12)}/${b.getInt(e.body + 12 + it * 12)}"
+                }
+            }
+            "$kind $samples ${"%.3f".format(java.util.Locale.US, length)}s edits $edits"
+        }
     }
 
     private fun nothing(text: String) = Report(false, 0, 0, text)

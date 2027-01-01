@@ -11,8 +11,8 @@ android {
         applicationId = "hu.videovago"
         minSdk = 29          // Android 10+: MediaStore without storage permission, B-frame muxing
         targetSdk = 34
-        versionCode = 8
-        versionName = "1.7"
+        versionCode = 9
+        versionName = "1.8"
     }
 
     // Shared, non-secret signing key so new builds install over old ones.

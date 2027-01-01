@@ -37,7 +37,7 @@ class VideoReencoder(
 ) {
     fun run() {
         val info = part.clip.info
-        val ex = MediaExtractor()
+        var ex = MediaExtractor()
         var dec: MediaCodec? = null
         var enc: MediaCodec? = null
         var gl: Renderer? = null
@@ -76,7 +76,7 @@ class VideoReencoder(
             val d = MediaCodec.createDecoderByType(info.videoMime)
             dec = d
             val open = if (info.videoMime != LosslessCrop.AVC) OpenStarts.NONE
-            else OpenStarts.forCuts(ctx, part.clip.uri, info.videoTrack, listOf(part.startUs))
+            else OpenStarts.forCuts(ctx, part.clip.uri, info.videoTrack, listOf(part.startUs), info.keyframes)
             val avc = open.converter(LosslessCutter.configOf(inFmt))
             if (open.gaps) OpenStarts.allowGaps(inFmt)
             d.configure(inFmt, r.input, null, 0)
@@ -86,7 +86,7 @@ class VideoReencoder(
             muxer = m
             var track = -1
             val bi = MediaCodec.BufferInfo()
-            ex.seekTo(part.startUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+            ex = Seek.video(ctx, part.clip.uri, info.videoTrack, ex, part.startUs, info.keyframes)
             var fed = false
             var decoded = false
             var finished = false
@@ -390,7 +390,7 @@ class AudioReencoder(
 
     /** Decodes forward and answers "what is the sound at t seconds after the part's start". */
     private inner class PcmSource {
-        private val ex = MediaExtractor()
+        private var ex = MediaExtractor()
         private val dec: MediaCodec
         private val bi = MediaCodec.BufferInfo()
         private var fed = false
@@ -406,7 +406,7 @@ class AudioReencoder(
             ex.setDataSource(ctx, part.clip.uri, null)
             ex.selectTrack(part.clip.info.audioTrack)
             val f = ex.getTrackFormat(part.clip.info.audioTrack)
-            ex.seekTo(part.startUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+            ex = Seek.audio(ctx, part.clip.uri, part.clip.info.audioTrack, ex, part.startUs)
             dec = MediaCodec.createDecoderByType(f.getString(MediaFormat.KEY_MIME)!!)
             dec.configure(f, null, null, 0)
             dec.start()

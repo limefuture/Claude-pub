@@ -45,16 +45,18 @@ class Joiner(private val ctx: Context, private val plan: JoinPlan, private val k
             val open = video.mapIndexed { i, v ->
                 val p = parts[i]
                 if (p in plan.reencode || p.clip.info.videoMime != LosslessCrop.AVC) OpenStarts.NONE
-                else OpenStarts.forCuts(ctx, v.uri, p.clip.info.videoTrack, listOf(v.startUs))
+                else OpenStarts.forCuts(ctx, v.uri, p.clip.info.videoTrack, listOf(v.startUs), p.clip.info.keyframes)
             }
-            fun save(open: List<OpenStarts.Plan>) = LosslessCutter.saveVideo(ctx, "$name.mp4") { fd ->
+            fun save(open: List<OpenStarts.Plan>, audio: List<Src>?) = LosslessCutter.saveVideo(ctx, "$name.mp4") { fd ->
                 mux(fd, video, audio, open) { onProgress(share + (1 - share) * it, "Mentés") }
             }
             return try {
-                save(open)
+                save(open, audio)
             } catch (e: AvcStart.Unsupported) {
                 Log.w("Videovago", "open keyframes stay as they are: $e")
-                save(open.map { OpenStarts.NONE })
+                save(open.map { OpenStarts.NONE }, audio)
+            } catch (e: LosslessCutter.NoSound) {
+                save(open, null)
             }
         } finally {
             dir.deleteRecursively()
@@ -86,7 +88,7 @@ class Joiner(private val ctx: Context, private val plan: JoinPlan, private val k
 
     // ---------------------------------------------------------------- copying
 
-    private fun open(s: Src, kind: String): Pair<MediaExtractor, MediaFormat> {
+    private fun open(s: Src, kind: String): Triple<MediaExtractor, MediaFormat, Int> {
         val ex = MediaExtractor()
         try {
             ex.setDataSource(ctx, s.uri, null)
@@ -94,7 +96,7 @@ class Joiner(private val ctx: Context, private val plan: JoinPlan, private val k
                 val f = ex.getTrackFormat(i)
                 if (f.getString(MediaFormat.KEY_MIME)?.startsWith(kind) == true) {
                     ex.selectTrack(i)
-                    return ex to f
+                    return Triple(ex, f, i)
                 }
             }
             throw IOException("Hiányzó sáv.")
@@ -136,6 +138,7 @@ class Joiner(private val ctx: Context, private val plan: JoinPlan, private val k
             } catch (e: Exception) {
                 throw IOException("A videók hangja nem másolható MP4-be. Kapcsold ki a hangot a kimeneti beállításokban.")
             }
+            val filler = audio?.get(0)?.let { a -> SoundFiller.of(ctx, a.uri, open(a, "audio/").let { (ex, _, i) -> ex.release(); i }) }
             muxer.start()
             started = true
 
@@ -145,21 +148,22 @@ class Joiner(private val ctx: Context, private val plan: JoinPlan, private val k
             var lastAudio = -1L
             val w = Writer(muxer)
             parts.forEachIndexed { i, part ->
-                val (vEx, _) = open(video[i], "video/")
+                var (vEx, _, vTrack) = open(video[i], "video/")
                 var aEx: MediaExtractor? = null
                 try {
-                    if (audio != null) aEx = open(audio[i], "audio/").first
+                    var aTrack = -1
+                    if (audio != null) open(audio[i], "audio/").let { aEx = it.first; aTrack = it.third }
                     val v = video[i]
                     val fps = part.clip.info.fps
                     val frameUs = if (fps > 1) (1_000_000.0 / fps).toLong() else 33_333L
-                    vEx.seekTo(v.startUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
-                    while (vEx.sampleTime >= 0 && vEx.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC == 0) vEx.advance()
+                    val keys = if (part in plan.reencode) LongArray(0) else part.clip.info.keyframes
+                    vEx = Seek.video(ctx, v.uri, vTrack, vEx, v.startUs, keys)
                     val base = vEx.sampleTime
                     if (base < 0) return@forEachIndexed
                     // a copied part starts at its keyframe, so its sound does too
                     val a = audio?.get(i)
                     val aBase = if (a != null && a.uri == v.uri) base else a?.startUs ?: 0L
-                    aEx?.seekTo(aBase, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+                    aEx = aEx?.let { Seek.audio(ctx, a!!.uri, aTrack, it, aBase) }
 
                     val avc = open[i].converter(sources[i])
                     var vDone = false
@@ -172,7 +176,9 @@ class Joiner(private val ctx: Context, private val plan: JoinPlan, private val k
                         if (!vDone && (vt < 0 || (vt >= v.endUs && vt > base))) { vDone = true; continue }
                         val at = aEx?.sampleTime ?: -1L
                         if (!aDone && (at < 0 || at >= a!!.endUs)) { aDone = true; continue }
+                        val silent = { b: ByteArray, us: Long -> w.write(outA, b, us); lastAudio = us }
                         if (!vDone && (aDone || vt - base <= at - aBase)) {
+                            filler?.fill(if (aDone) Long.MAX_VALUE else at - aBase + accUs, vt - base + accUs, silent)
                             // pictures shown before the keyframe can't be decoded without the cut part
                             if (vt >= base) {
                                 val sync = vEx.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0
@@ -183,7 +189,9 @@ class Joiner(private val ctx: Context, private val plan: JoinPlan, private val k
                             vEx.advance()
                         } else {
                             val out = at - aBase + accUs
+                            if (at >= aBase) filler?.fill(out, out, silent)
                             if (at >= aBase && out > lastAudio) {
+                                filler?.real(out)
                                 w.copy(aEx!!, outA, out, null, "")
                                 lastAudio = out
                                 if (prevA in 0 until at) end = max(end, at - aBase + (at - prevA))
@@ -199,6 +207,7 @@ class Joiner(private val ctx: Context, private val plan: JoinPlan, private val k
                     aEx?.release()
                 }
             }
+            if (outA >= 0 && lastAudio < 0) throw LosslessCutter.NoSound()
             muxer.stop()
             started = false
         } finally {
@@ -210,6 +219,13 @@ class Joiner(private val ctx: Context, private val plan: JoinPlan, private val k
     private class Writer(private val muxer: MediaMuxer) {
         private var buf = ByteBuffer.allocateDirect(8 * 1024 * 1024)
         private val bi = MediaCodec.BufferInfo()
+
+        fun write(track: Int, bytes: ByteArray, ptsUs: Long) {
+            buf.clear()
+            buf.put(bytes)
+            bi.set(0, bytes.size, ptsUs, MediaCodec.BUFFER_FLAG_KEY_FRAME)
+            muxer.writeSampleData(track, buf, bi)
+        }
 
         fun copy(ex: MediaExtractor, track: Int, ptsUs: Long, headers: ByteArray?, mime: String, avc: AvcStart? = null, start: Boolean = false) {
             val need = ex.sampleSize

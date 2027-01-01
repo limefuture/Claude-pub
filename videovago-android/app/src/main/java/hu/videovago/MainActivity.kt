@@ -124,6 +124,7 @@ class MainActivity : Activity() {
                     val rep = r.report
                     lines += "${r.name}: " + when {
                         r.saved == null -> "nem találtam benne javítható hibát, nem készült másolat."
+                        r.sound != null -> "javítva (${r.sound}; a Galéria ilyenkor a képet is átugorja)."
                         r.open > 0 -> "javítva (nem teljes értékű kulcskockával kezdődött, ${r.open} helyen javítva)."
                         rep.skipped >= rep.pictures -> "javítva (a Galéria az egész videót kihagyta volna)."
                         rep.skipped > 0 -> "javítva (a Galéria az elejéből ${rep.skipped} képkockát kihagyott volna)."

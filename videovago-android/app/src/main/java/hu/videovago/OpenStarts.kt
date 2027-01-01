@@ -20,13 +20,13 @@ object OpenStarts {
     val NONE = Plan(emptySet(), false)
 
     /** For cuts that begin at the keyframe at or before each of [starts]. */
-    fun forCuts(ctx: Context, uri: Uri, track: Int, starts: List<Long>): Plan = try {
-        scan(ctx, uri, track) { ex, headers ->
+    fun forCuts(ctx: Context, uri: Uri, track: Int, starts: List<Long>, keys: LongArray): Plan = try {
+        scan(ctx, uri, track) { first, headers ->
             val times = HashSet<Long>()
             var gaps = false
+            var ex = first
             for (s in starts.distinct()) {
-                ex.seekTo(s, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
-                while (ex.sampleTime >= 0 && ex.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC == 0) ex.advance()
+                ex = Seek.video(ctx, uri, track, ex, s, keys)
                 val base = ex.sampleTime
                 if (base < 0 || base in times || AvcStart.isIdr(read(ex)) != false) continue
                 // a hole from skipped pictures shows up right behind the keyframe
@@ -43,6 +43,7 @@ object OpenStarts {
                 gaps = gaps || c.gap
                 times += base
             }
+            if (ex !== first) ex.release()
             Plan(times, gaps)
         }
     } catch (e: Exception) {

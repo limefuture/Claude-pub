@@ -131,20 +131,56 @@ def audio(n):
     t=[float(x.split(',')[0]) for x in sh(f'ffprobe -v error -select_streams a -show_entries packet=pts_time -of csv=p=0 {n}').split()]
     v=sorted(float(x.split(',')[0]) for x in sh(f'ffprobe -v error -select_streams v -show_entries packet=pts_time -of csv=p=0 {n}').split())
     print('  VIDEO',len(v),v[:1],v[-1:],'AUDIO',len(t),t[:3],t[-1:],'gaps',[(a,b) for a,b in zip(t,t[1:]) if b-a>.05][:5])
+
+def empty(src,dst):       # a sound track without samples, as MediaMuxer leaves it
+    b=open(src,'rb').read()
+    def re_(o,e,sound):
+        r=b''
+        while o<e:
+            n,t=struct.unpack('>I4s',b[o:o+8]); d=b[o+8:o+n]
+            if t==b'trak': sound=b'soun' in d[:600]
+            if t in(b'moov',b'trak',b'mdia',b'minf',b'stbl'): d=re_(o+8,o+n,sound)
+            elif sound and t in(b'stts',b'stco',b'stsc'): d=bytes(8)
+            elif sound and t==b'stsz': d=bytes(12)
+            elif sound and t in(b'edts',b'sgpd',b'sbgp'): o+=n; continue
+            r+=struct.pack('>I4s',len(d)+8,t)+d; o+=n
+        return r
+    o=0
+    while b[o+4:o+8]!=b'moov': o+=struct.unpack('>I',b[o:o+4])[0]
+    open(dst,'wb').write(b[:o]+re_(o,o+struct.unpack('>I',b[o:o+4])[0],False))
+def sound(o,src=None):
+    """loudness per half second, and decoder complaints"""
+    r=sh(f'ffmpeg -v error -i {o} -map 0:a -ac 1 -ar 8000 -f s16le -',b=True,check=False); v=struct.unpack('<%dh'%(len(r)//2),r)
+    print('  LOUD',[max(map(abs,v[k:k+4000])) for k in range(0,len(v)-100,4000)],'DECODE',sh(f'ffmpeg -v warning -err_detect explode -i {o} -map 0:a -f null - 2>&1',check=False)[:200])
 print('===== start')
-if os.environ['PART']=='audio':
-    sh('ffmpeg -y -v error -i u.mp4 -map 0:v -c copy p_mute.mp4; cp u.mp4 p_normal.mp4')
-    sh('ffmpeg -y -v error -i u.mp4 -itsoffset 4 -i u.mp4 -map 0:v -map 1:a -c copy -t 8 p_late4.mp4')
-    sh('ffmpeg -y -v error -i u.mp4 -itsoffset 7.8 -i u.mp4 -map 0:v -map 1:a -c copy -t 8 p_late8.mp4')
-    sh("ffmpeg -y -v error -i u.mp4 -map 0 -c copy -bsf:a 'noise=drop=gt(pts\\,96000)*lt(pts\\,240000)' p_gap.mp4")
-    sh('ffmpeg -y -v error -i u.mp4 -t 2 -i u.mp4 -map 0:v -map 1:a -c copy p_short.mp4')
-    for f in('normal','mute','late4','late8','gap','short'): print('-----',f); audio(f'p_{f}.mp4'); play(f'p_{f}.mp4','p_'+f)
-else:
-    sh('ffmpeg -y -v error -i u.mp4 -c copy -movflags frag_keyframe+empty_moov+default_base_moof s_frag.mp4; ffmpeg -y -v error -i u.mp4 -c copy -movflags cmaf+delay_moov s_cmaf.mp4; ffmpeg -y -v error -i u.mp4 -c copy s_mkv.mkv; ffmpeg -y -v error -i u.mp4 -c copy s_ts.ts; cp u.mp4 s_plain.mp4; ffmpeg -y -v error -i u.mp4 -c copy -movflags frag_keyframe+empty_moov+default_base_moof+global_sidx s_sidx.mp4')
-    for f in('s_plain.mp4','s_frag.mp4','s_cmaf.mp4','s_sidx.mp4','s_mkv.mkv','s_ts.ts'):
+P=os.environ['PART']
+if P in('rep1','rep2'):
+    sh('ffmpeg -y -v error -i u.mp4 -itsoffset 4 -i u.mp4 -map 0:v -map 1:a -c copy -t 8 late4.mp4')
+    sh('ffmpeg -y -v error -i u.mp4 -itsoffset 7.8 -i u.mp4 -map 0:v -map 1:a -c copy -t 8 late8.mp4')
+    sh("ffmpeg -y -v error -i u.mp4 -map 0 -c copy -bsf:a 'noise=drop=gt(pts\\,96000)*lt(pts\\,240000)' gap.mp4")
+    sh('ffmpeg -y -v error -i u.mp4 -itsoffset 4 -i u.mp4 -map 0:v -map 1:a -c:v copy -c:a aac -ac 6 -t 8 surr.mp4'); empty('u.mp4','empty.mp4'); sh('cp u.mp4 good.mp4')
+    for f in(('late4','late8','gap') if P=='rep1' else('empty','surr','good')):
+        print('-----',f); audio(f+'.mp4'); A('rm -f /sdcard/DCIM/*.mp4 /sdcard/Movies/Videovago/*'); play(f+'.mp4','before_'+f)
+        A('am force-stop hu.videovago; am start -W -n hu.videovago/.MainActivity'); time.sleep(2); tap(dump(),'tileRepair'); d=dump(); tap(d,[k for k in d if k.upper()=='T:VIDEÓK KIVÁLASZTÁSA'][0]); time.sleep(4)
+        d=dump(); q=[k for k in d if k.startswith('T:') and 'before_'+f in k]
+        if not q: print('NOT IN PICKER',[k for k in d if k.startswith('T:')]); shot('picker_'+f); continue
+        tap(d,q[0]); time.sleep(5); d=dump(); print([x[0] for k,x in d.items() if k.startswith('T:')]); shot('done_'+f)
+        n=A('ls /sdcard/Movies/Videovago').split(); print(n)
+        if n: sh(f'adb pull /sdcard/Movies/Videovago/{n[0]} rep.mp4'); same('rep.mp4',[('u.mp4',0,None)]); audio('rep.mp4'); sound('rep.mp4'); play('rep.mp4','after_'+f)
+elif P=='cut':
+    sh('ffmpeg -y -v error -i u.mp4 -c copy -movflags frag_keyframe+empty_moov+default_base_moof s_frag.mp4; ffmpeg -y -v error -i u.mp4 -c copy -movflags cmaf+delay_moov s_cmaf.mp4; ffmpeg -y -v error -i u.mp4 -c copy s_mkv.mkv; ffmpeg -y -v error -i u.mp4 -c copy s_ts.ts; cp u.mp4 s_plain.mp4; ffmpeg -y -v error -i u.mp4 -c copy -movflags frag_keyframe+empty_moov+default_base_moof+global_sidx s_sidx.mp4; ffmpeg -y -v error -i u.mp4 -itsoffset 4 -i u.mp4 -map 0:v -map 1:a -c copy -t 8 s_late.mp4')
+    for f in('s_plain.mp4','s_frag.mp4','s_cmaf.mp4','s_sidx.mp4','s_mkv.mkv','s_ts.ts','s_late.mp4'):
         print('-----',f); audio(f); sh(f'adb push {f} {D}'); begin(f'-d file://{D}{f} --ez multi false')
-        d=dump(); print(times(d)); tap(d,'btnStartNext'); print(times(dump())); tap(d,'btnExport'); o='out_'+f.replace('.','_')+'.mp4'
-        if got(o): audio(o); play(o,'c_'+f.replace('.','_'))
+        d=dump(); tap(d,'btnStartNext')
+        if 'plain' not in f and 'ts.ts' not in f and 'late' not in f: tap(d,'btnStartNext')
+        print(times(dump())); tap(d,'btnExport'); o='out_'+f.replace('.','_')+'.mp4'
+        if got(o): same(o,[(f,48,None)]); audio(o); sound(o); play(o,'c_'+f.replace('.','_'))
         else: shot('fail_'+f); print([x[0] for k,x in dump().items() if k.startswith('T:')])
     print(A('logcat -d -s Videovago')[-900:])
+else:
+    sh('ffmpeg -y -v error -i u.mp4 -c copy -movflags cmaf+delay_moov s_cmaf.mp4; ffmpeg -y -v error -i u.mp4 -itsoffset 4 -i u.mp4 -map 0:v -map 1:a -c copy -t 8 s_late.mp4')
+    print('----- join'); sh(f'adb push s_cmaf.mp4 {D}; adb push s_late.mp4 {D}'); begin(f'--esal join file://{D}s_cmaf.mp4,file://{D}s_late.mp4'); time.sleep(2); shot('join')
+    d=dump(); print(times(d)); tap(d,'btnExport'); time.sleep(3)
+    if got('j.mp4'): same('j.mp4',[('s_cmaf.mp4',0,None),('s_late.mp4',0,None)]); audio('j.mp4'); sound('j.mp4'); play('j.mp4','joined')
+    else: shot('fail_join'); print([x[0] for k,x in dump().items() if k.startswith('T:')])
 print('CRASHES:',A('logcat -d -b crash')[-1500:])

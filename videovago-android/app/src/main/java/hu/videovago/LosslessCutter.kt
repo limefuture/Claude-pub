@@ -108,18 +108,23 @@ class LosslessCutter(
         progress: (Long) -> Unit,
     ): Uri {
         val open = if (info.videoMime != LosslessCrop.AVC) OpenStarts.NONE
-        else OpenStarts.forCuts(ctx, src, info.videoTrack, segs.map { it.startUs })
+        else OpenStarts.forCuts(ctx, src, info.videoTrack, segs.map { it.startUs }, info.keyframes)
         return try {
             saveVideo(ctx, name) { mux(it, segs, rotationCw, keepAudio, crop, open, progress) }
         } catch (e: AvcStart.Unsupported) {
             Log.w("Videovago", "open keyframes stay as they are: $e")
             saveVideo(ctx, name) { mux(it, segs, rotationCw, keepAudio, crop, OpenStarts.NONE, progress) }
+        } catch (e: NoSound) {
+            writeFile(name, segs, rotationCw, false, crop, progress)
         }
     }
 
-    /** Copies the whole video, converting the keyframes of [open]. */
-    fun repair(name: String, open: OpenStarts.Plan, progress: (Long) -> Unit): Uri = saveVideo(ctx, name) {
-        mux(it, listOf(Segment(0, info.durationUs + 10_000_000)), 0, true, null, open, progress)
+    /** Nothing was written to the sound track. Players may refuse a file with an empty one. */
+    class NoSound : Exception()
+
+    /** Copies the whole video, converting the keyframes of [open] and filling holes in the sound. */
+    fun repair(name: String, open: OpenStarts.Plan, keepAudio: Boolean, progress: (Long) -> Unit): Uri = saveVideo(ctx, name) {
+        mux(it, listOf(Segment(0, info.durationUs + 10_000_000)), 0, keepAudio, null, open, progress)
     }
 
     private fun mux(
@@ -131,7 +136,7 @@ class LosslessCutter(
         open: OpenStarts.Plan,
         progress: (Long) -> Unit,
     ) {
-        val vEx = MediaExtractor()
+        var vEx = MediaExtractor()
         var aEx: MediaExtractor? = null
         var muxer: MediaMuxer? = null
         var started = false
@@ -157,6 +162,7 @@ class LosslessCutter(
             var bufSize = maxInput(vFmt)
 
             var outA = -1
+            var filler: SoundFiller? = null
             if (keepAudio && info.audioTrack >= 0) {
                 val ex = MediaExtractor()
                 ex.setDataSource(ctx, src, null)
@@ -165,6 +171,7 @@ class LosslessCutter(
                     outA = m.addTrack(aFmt)
                     ex.selectTrack(info.audioTrack)
                     aEx = ex
+                    filler = SoundFiller.of(ctx, src, info.audioTrack)
                     bufSize = max(bufSize, maxInput(aFmt))
                 } catch (e: Exception) {
                     skipped += "hang (${info.audioMime})"
@@ -186,7 +193,7 @@ class LosslessCutter(
             for (seg in segs) {
                 val segLen = seg.endUs - seg.startUs
                 // Lossless cuts can only start on a keyframe.
-                vEx.seekTo(seg.startUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+                vEx = Seek.video(ctx, src, info.videoTrack, vEx, seg.startUs, info.keyframes)
                 var baseUs = -1L
                 while (true) {
                     val t = vEx.sampleTime
@@ -197,7 +204,7 @@ class LosslessCutter(
                     vEx.advance()
                 }
                 if (baseUs < 0) continue
-                aEx?.seekTo(baseUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+                aEx = aEx?.let { Seek.audio(ctx, src, info.audioTrack, it, baseUs) }
 
                 var vDone = false
                 var aDone = aEx == null
@@ -218,7 +225,15 @@ class LosslessCutter(
                     if (!aDone && (at < 0 || at >= seg.endUs)) {
                         aDone = true; continue
                     }
+                    val silent = { b: ByteArray, us: Long ->
+                        buf.clear()
+                        buf.put(b)
+                        bi.set(0, b.size, us, MediaCodec.BUFFER_FLAG_KEY_FRAME)
+                        m.writeSampleData(outA, buf, bi)
+                        lastAudioOut = us
+                    }
                     if (!vDone && vt <= at) {
+                        filler?.fill(if (aDone) Long.MAX_VALUE else at - baseUs + accUs, vt - baseUs + accUs, silent)
                         // Frames shown before the keyframe (open-GOP leading pictures) can't be decoded: skip.
                         if (vt >= baseUs) {
                             buf = copySample(vEx, m, outV, buf, bi, vt - baseUs + accUs, crop, avc,
@@ -237,7 +252,9 @@ class LosslessCutter(
                         prevAudioIn = at
                         if (at >= baseUs) {
                             val out = at - baseUs + accUs
+                            filler?.fill(out, out, silent)
                             if (out > lastAudioOut) {
+                                filler?.real(out)
                                 buf = copySample(ex, m, outA, buf, bi, out)
                                 lastAudioOut = out
                                 aEnd = max(aEnd, at - baseUs + audioDur)
@@ -250,6 +267,7 @@ class LosslessCutter(
                 doneUs += segLen
                 progress(doneUs)
             }
+            if (outA >= 0 && lastAudioOut < 0) throw NoSound()
             m.stop()
             started = false
         } finally {
@@ -441,6 +459,9 @@ class LosslessCutter(
                     fps = runCatching { vf.getNumber(MediaFormat.KEY_FRAME_RATE)?.toDouble() ?: 0.0 }.getOrDefault(0.0)
                 }
                 if (fps <= 1 && durationUs > 0) fps = count * 1_000_000.0 / durationUs
+
+                // the stated length can leave out the end when the first picture doesn't come at zero
+                if (fps > 1) durationUs = max(durationUs, lastT + (1_000_000 / fps).toLong())
 
                 val mime = vf.getString(MediaFormat.KEY_MIME) ?: "?"
                 val width = vf.getInteger(MediaFormat.KEY_WIDTH)
