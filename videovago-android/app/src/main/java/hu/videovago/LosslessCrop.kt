@@ -150,28 +150,31 @@ object LosslessCrop {
         return e
     }
 
-    private fun unescape(b: ByteArray, start: Int, end: Int): ByteArray {
-        val out = ByteArrayOutputStream(end - start)
+    internal fun unescape(b: ByteArray, start: Int, end: Int): ByteArray {
+        val out = ByteArray(end - start)
+        var n = 0
         var zeros = 0
         for (i in start until end) {
             val v = b[i].toInt()
             if (zeros >= 2 && v == 3) { zeros = 0; continue }
-            out.write(v)
+            out[n++] = b[i]
             zeros = if (v == 0) zeros + 1 else 0
         }
-        return out.toByteArray()
+        return out.copyOf(n)
     }
 
-    private fun escape(b: ByteArray): ByteArray {
-        val out = ByteArrayOutputStream(b.size + 8)
+    internal fun escape(b: ByteArray): ByteArray {
+        val out = ByteArray(b.size + b.size / 2 + 4)
+        var n = 0
         var zeros = 0
         for (x in b) {
             val v = x.toInt() and 0xff
-            if (zeros >= 2 && v <= 3) { out.write(3); zeros = 0 }
-            out.write(v)
+            if (zeros >= 2 && v <= 3) { out[n++] = 3; zeros = 0 }
+            out[n++] = x
             zeros = if (v == 0) zeros + 1 else 0
         }
-        return out.toByteArray()
+        if (zeros > 0) out[n++] = 3        // a unit must not end in zero
+        return out.copyOf(n)
     }
 
     /** What is needed from an SPS: picture size, cropping window, and where the window is stored. */
@@ -215,12 +218,8 @@ object LosslessCrop {
 
     private fun parse(mime: String, nal: ByteArray) = if (mime == HEVC) parseHevc(nal) else parseAvc(nal)
 
-    private fun parseAvc(nal: ByteArray): Sps {
-        val r = BitReader(nal)
-        r.skip(8)
-        val profile = r.u(8)
-        r.skip(16)                                  // constraint flags, level
-        r.ue()                                      // sps id
+    /** Reads the SPS part only higher profiles have. Returns chroma_format_idc, -1 for separate planes. */
+    internal fun avcChroma(r: BitReader, profile: Int): Int {
         var chroma = 1
         var separate = false
         if (profile in intArrayOf(100, 110, 122, 244, 44, 83, 86, 118, 128, 138, 139, 134, 135)) {
@@ -239,6 +238,18 @@ object LosslessCrop {
                 }
             }
         }
+        return if (separate) -1 else chroma
+    }
+
+    private fun parseAvc(nal: ByteArray): Sps {
+        val r = BitReader(nal)
+        r.skip(8)
+        val profile = r.u(8)
+        r.skip(16)                                  // constraint flags, level
+        r.ue()                                      // sps id
+        val c = avcChroma(r, profile)
+        val separate = c < 0
+        val chroma = if (separate) 3 else c
         r.ue()                                      // log2_max_frame_num
         when (r.ue()) {                             // picture order count type
             0 -> r.ue()
@@ -288,7 +299,7 @@ object LosslessCrop {
         return Sps(w, h, ux, uy, flagPos, r.pos, c[0] * ux, c[1] * ux, c[2] * uy, c[3] * uy)
     }
 
-    private class BitReader(private val b: ByteArray) {
+    internal class BitReader(private val b: ByteArray) {
         var pos = 0
         fun bit(): Int {
             require(pos < b.size * 8) { "Hibás videófejléc." }
@@ -306,7 +317,7 @@ object LosslessCrop {
         fun se(): Int { val k = ue(); return if (k and 1 == 1) (k + 1) / 2 else -(k / 2) }
     }
 
-    private class BitWriter {
+    internal class BitWriter {
         private val out = ByteArrayOutputStream()
         private var cur = 0
         private var n = 0
@@ -314,6 +325,10 @@ object LosslessCrop {
             cur = (cur shl 1) or v
             if (++n == 8) { out.write(cur); cur = 0; n = 0 }
         }
+        val partial get() = n != 0
+        fun u(v: Int, bits: Int) { for (i in bits - 1 downTo 0) bit((v shr i) and 1) }
+        /** Whole bytes of [b] from [from] on; only on a byte boundary. */
+        fun raw(b: ByteArray, from: Int) { check(n == 0); out.write(b, from, b.size - from) }
         fun ue(v: Int) {
             val x = v + 1
             val len = 32 - Integer.numberOfLeadingZeros(x)

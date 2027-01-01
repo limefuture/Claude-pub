@@ -109,13 +109,45 @@ def play(f,name):
     print('   focus',A('dumpsys activity activities | grep -m1 ResumedActivity').strip()[-70:])
 
 
-for f in ('avc_closed','avc_open','avc_idr4','hevc_open'):
-    h='hevc' in f
-    print('=====',f); print('  source NALs first',nals(f+'.mp4',h)[:10],'IDR count',sum(n in((19,20) if h else (5,)) for n in nals(f+'.mp4',h)))
-    sh(f'adb push {f}.mp4 {D}'); A(f'chown -R {uid}:{uid} {D}; restorecon -R {D}; rm -f /sdcard/Movies/Videovago/*; am force-stop hu.videovago; am start -W -n hu.videovago/.EditorActivity -d file://{D}{f}.mp4 --ez multi false'); time.sleep(4)
-    d=dump(); tap(d,'btnStartNext'); print(times(dump())); tap(d,'btnExport'); time.sleep(4)
-    n=A('ls /sdcard/Movies/Videovago').strip().splitlines()
-    if not n: print('NO OUTPUT'); continue
-    o=f'out_{f}.mp4'; sh(f'adb pull "/sdcard/Movies/Videovago/{n[0]}" {o}'); q=nals(o,h); print('  cut NALs first',q[:10],'IDR count',sum(x in((19,20) if h else (5,)) for x in q))
-    play(f+'.mp4','orig_'+f); play(o,'cut_'+f); print('  CODEC',set(re.findall(r'c2\.[a-z0-9.]+(?:avc|h264|hevc)[a-z.]*',A('logcat -d')))) 
-print('CRASHES:',A('logcat -d -b crash')[-500:])
+
+mko('avc_pyr',X.replace('-bf 1','-bf 3').replace('open-gop=1','open-gop=1:b-pyramid=normal:ref=4')); mko('avc_cavlc',X.replace('open-gop=1','open-gop=1:cabac=0'))
+F=lambda x:[l.split(',')[-1].strip() for l in sh(f'ffmpeg -v error -i {x} -map 0:v -fps_mode passthrough -f framemd5 -').splitlines() if l[:1]!='#']
+def same(o,parts):
+    T=F(o); W=[]
+    for src,a,b in parts: W+=F(src)[a:b]
+    print('  PICTURES',len(T),'expected',len(W),'identical',T==W,'same',sum(x==y for x,y in zip(T,W)),'IDR',sum(x==5 for x in nals(o,False)),'DECODE',sh(f'ffmpeg -v warning -err_detect explode -i {o} -map 0:v -f null - 2>&1')[:300])
+def begin(args): A(f'chown -R {uid}:{uid} {D}; restorecon -R {D}; rm -f /sdcard/Movies/Videovago/*; am force-stop hu.videovago; am start -W -n hu.videovago/.EditorActivity {args}'); time.sleep(4)
+def got(o):
+    time.sleep(4); n=A('ls /sdcard/Movies/Videovago').strip().splitlines(); print(n); sh(f'adb pull "/sdcard/Movies/Videovago/{n[0]}" {o}') if n else None; return bool(n)
+def desc(what,n):
+    A('uiautomator dump /sdcard/u.xml >/dev/null 2>&1'); x=A('cat /sdcard/u.xml')
+    bb=re.findall(r'content-desc="'+what+r'"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"',x)
+    if len(bb)<=n: print('NO',what,len(bb)); return
+    b=list(map(int,bb[n])); A(f'input tap {(b[0]+b[2])//2} {(b[1]+b[3])//2}'); time.sleep(1)
+if os.environ['PART']=='cut':
+    for f in('avc_open','avc_idr4','avc_pyr','avc_cavlc'):
+        print('=====',f); sh(f'adb push {f}.mp4 {D}'); begin(f'-d file://{D}{f}.mp4 --ez multi false')
+        d=dump(); tap(d,'btnStartNext'); tap(d,'btnExport'); o=f'out_{f}.mp4'
+        if got(o): same(o,[(f+'.mp4',48,None)]); play(o,'cut_'+f)
+    print(A('logcat -d -s Videovago')[-600:])
+else:
+    print('===== join'); sh(f'adb push avc_open.mp4 {D}'); A(f'cp {D}avc_open.mp4 {D}second.mp4'); begin(f'--esal join file://{D}avc_open.mp4,file://{D}second.mp4')
+    for k in(0,1):
+        desc('Elővágás',k); time.sleep(5); d=dump(); tap(d,'btnStartNext'); [tap(d,'btnStartNext') for _ in range(k)]; print(times(dump())); tap(d,'btnExport'); time.sleep(3)
+    d=dump(); q=[x for x in d if x.upper()=='T:KÉSZ']; tap(d,q[-1]); tap(dump(),'btnExport'); 
+    if got('joined.mp4'): same('joined.mp4',[('avc_open.mp4',48,None),('avc_open.mp4',96,None)]); play('joined.mp4','joined')
+    print('===== repair')
+    def old(src,dst,k):       # what the earlier versions saved
+        sh(f"ffmpeg -y -v error -i {src}.mp4 -map 0 -c copy -copyts -bsf:v 'noise=drop=lt(pts\\,{k*1001})' -bsf:a 'noise=drop=lt(pts\\,{k*2002})' o1.mkv; ffmpeg -y -v error -i o1.mkv -c copy -avoid_negative_ts make_zero {dst}.mp4") 
+        print(dst,'pictures',len(F(dst+'.mp4')),'NALs',nals(dst+'.mp4',False)[:6],sh(f'ffprobe -v error -show_entries packet=pts_time,flags -select_streams v -read_intervals %+#4 -of csv=p=0 {dst}.mp4').split())
+    old('avc_open','bad_all',48); old('avc_idr4','bad_start',48); old('avc_pyr','bad_pyr',48)
+    N=('bad_all','bad_start','bad_pyr'); A('mkdir -p /sdcard/DCIM/Rossz')
+    for f in N: play(f+'.mp4','before_'+f)
+    for f in N:
+        print('-----',f); A(f'rm -rf /sdcard/Movies/Videovago/* /sdcard/DCIM/*.mp4 /sdcard/Download/*; input keyevent 3'); sh(f'adb push {f}.mp4 /sdcard/Download/{f}.mp4'); A(f'content call --uri content://media --method scan_file --arg /sdcard/Download/{f}.mp4 >/dev/null')
+        A('am force-stop hu.videovago; am start -W -n hu.videovago/.MainActivity'); time.sleep(2); tap(dump(),'tileRepair'); d=dump(); tap(d,[k for k in d if k.upper()=='T:VIDEÓK KIVÁLASZTÁSA'][0]); time.sleep(4)
+        d=dump(); q=[k for k in d if k.startswith('T:') and f in k]
+        if not q: print('NOT IN PICKER',[k for k in d if k.startswith('T:')]); shot('picker_'+f); continue
+        tap(d,q[0]); time.sleep(6); d=dump(); print([x[0] for k,x in d.items() if k.startswith('T:')]); shot('done_'+f)
+        if got('rep.mp4'): print('  identical to the damaged file decoded by ffmpeg',F('rep.mp4')==F(f+'.mp4')); same('rep.mp4',[({'bad_all':'avc_open','bad_start':'avc_idr4','bad_pyr':'avc_pyr'}[f]+'.mp4',48,None)]); play('rep.mp4','after_'+f)
+print('CRASHES:',A('logcat -d -b crash')[-1500:])

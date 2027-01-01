@@ -119,11 +119,12 @@ class MainActivity : Activity() {
                             runOnUiThread { dlg.setMessage("${i + 1}/${list.size}: $pc%") }
                         }
                     }
-                    details += "${r.name}: ${r.report.text}"
+                    details += "${r.name}: ${r.text}"
                     if (r.saved != null) saved++
                     val rep = r.report
                     lines += "${r.name}: " + when {
                         r.saved == null -> "nem találtam benne javítható hibát, nem készült másolat."
+                        r.open > 0 -> "javítva (nem teljes értékű kulcskockával kezdődött, ${r.open} helyen javítva)."
                         rep.skipped >= rep.pictures -> "javítva (a Galéria az egész videót kihagyta volna)."
                         rep.skipped > 0 -> "javítva (a Galéria az elejéből ${rep.skipped} képkockát kihagyott volna)."
                         else -> "készült másolat, de az ismert hiba nem volt benne. Nézd meg, így jól megy-e."

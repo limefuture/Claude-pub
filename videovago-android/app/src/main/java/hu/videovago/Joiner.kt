@@ -6,6 +6,7 @@ import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMuxer
 import android.net.Uri
+import android.util.Log
 import java.io.File
 import java.io.FileDescriptor
 import java.io.IOException
@@ -41,8 +42,19 @@ class Joiner(private val ctx: Context, private val plan: JoinPlan, private val k
                 Src(Uri.fromFile(f), 0, Long.MAX_VALUE)
             }
             val audio = if (keepAudio) prepareAudio(dir) { onProgress(share, "Hang egységesítése") } else null
-            return LosslessCutter.saveVideo(ctx, "$name.mp4") { fd ->
-                mux(fd, video, audio) { onProgress(share + (1 - share) * it, "Mentés") }
+            val open = video.mapIndexed { i, v ->
+                val p = parts[i]
+                if (p in plan.reencode || p.clip.info.videoMime != LosslessCrop.AVC) OpenStarts.NONE
+                else OpenStarts.forCuts(ctx, v.uri, p.clip.info.videoTrack, listOf(v.startUs))
+            }
+            fun save(open: List<OpenStarts.Plan>) = LosslessCutter.saveVideo(ctx, "$name.mp4") { fd ->
+                mux(fd, video, audio, open) { onProgress(share + (1 - share) * it, "Mentés") }
+            }
+            return try {
+                save(open)
+            } catch (e: AvcStart.Unsupported) {
+                Log.w("Videovago", "open keyframes stay as they are: $e")
+                save(open.map { OpenStarts.NONE })
             }
         } finally {
             dir.deleteRecursively()
@@ -94,12 +106,14 @@ class Joiner(private val ctx: Context, private val plan: JoinPlan, private val k
 
     private fun formatOf(s: Src, kind: String): MediaFormat = open(s, kind).let { (ex, f) -> ex.release(); f }
 
-    private fun mux(fd: FileDescriptor, video: List<Src>, audio: List<Src>?, progress: (Float) -> Unit) {
+    private fun mux(fd: FileDescriptor, video: List<Src>, audio: List<Src>?, open: List<OpenStarts.Plan>, progress: (Float) -> Unit) {
         val parts = plan.parts
         val mime = plan.target.mime
         // Streams of the same size may still have different parameter sets. Then each part
         // carries its own in front of its keyframes, so seeking works too.
-        val configs = video.map { LosslessCutter.configOf(formatOf(it, "video/")) }
+        val sources = video.map { LosslessCutter.configOf(formatOf(it, "video/")) }
+        val gaps = open.any { it.gaps }
+        val configs = if (gaps) sources.map { AvcStart.allowGaps(it) } else sources
         val inBand = LosslessCrop.supports(mime) && configs.any { !it.contentEquals(configs[0]) }
         val lead = parts.indexOfFirst { it !in plan.reencode }
 
@@ -108,6 +122,7 @@ class Joiner(private val ctx: Context, private val plan: JoinPlan, private val k
         try {
             val vFmt = formatOf(video[lead], "video/")
             if (vFmt.containsKey(MediaFormat.KEY_ROTATION)) vFmt.removeKey(MediaFormat.KEY_ROTATION)
+            if (gaps) OpenStarts.allowGaps(vFmt)
             muxer.setOrientationHint(plan.target.rotation)
             parts.firstNotNullOfOrNull { it.clip.info.location }
                 ?.let { (lat, lon) -> runCatching { muxer.setLocation(lat, lon) } }
@@ -146,6 +161,7 @@ class Joiner(private val ctx: Context, private val plan: JoinPlan, private val k
                     val aBase = if (a != null && a.uri == v.uri) base else a?.startUs ?: 0L
                     aEx?.seekTo(aBase, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
 
+                    val avc = open[i].converter(sources[i])
                     var vDone = false
                     var aDone = aEx == null
                     var end = 0L
@@ -160,7 +176,7 @@ class Joiner(private val ctx: Context, private val plan: JoinPlan, private val k
                             // pictures shown before the keyframe can't be decoded without the cut part
                             if (vt >= base) {
                                 val sync = vEx.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0
-                                w.copy(vEx, outV, vt - base + accUs, if (inBand && sync) configs[i] else null, mime)
+                                w.copy(vEx, outV, vt - base + accUs, if (inBand && sync) configs[i] else null, mime, avc, sync && vt in open[i].times)
                                 end = max(end, vt - base + frameUs)
                                 progress((doneUs + (vt - base).coerceIn(0, part.lengthUs)).toFloat() / total)
                             }
@@ -195,17 +211,18 @@ class Joiner(private val ctx: Context, private val plan: JoinPlan, private val k
         private var buf = ByteBuffer.allocateDirect(8 * 1024 * 1024)
         private val bi = MediaCodec.BufferInfo()
 
-        fun copy(ex: MediaExtractor, track: Int, ptsUs: Long, headers: ByteArray?, mime: String) {
+        fun copy(ex: MediaExtractor, track: Int, ptsUs: Long, headers: ByteArray?, mime: String, avc: AvcStart? = null, start: Boolean = false) {
             val need = ex.sampleSize
             if (need > buf.capacity()) buf = ByteBuffer.allocateDirect((need * 1.25).toInt())
             buf.clear()
             var size = ex.readSampleData(buf, 0)
             if (size < 0) return
-            if (headers != null) {
-                val bytes = ByteArray(size)
+            if (headers != null || start || avc?.active == true) {
+                var bytes = ByteArray(size)
                 buf.position(0)
                 buf.get(bytes)
-                val full = LosslessCrop.withHeaders(mime, bytes, headers)
+                if (avc != null) bytes = avc.convert(bytes, start)
+                val full = if (headers != null) LosslessCrop.withHeaders(mime, bytes, headers) else bytes
                 size = full.size
                 if (size > buf.capacity()) buf = ByteBuffer.allocateDirect(size * 2)
                 buf.clear()

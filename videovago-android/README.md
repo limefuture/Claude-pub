@@ -44,7 +44,7 @@ Az újabb buildek ugyanazzal a kulccsal vannak aláírva, így a régi fölé te
    lévő videóra vonatkozik.
    Videó választásakor a bal felső ☰ menüben a telepített galéria-alkalmazások is ott vannak, onnan is
    választhatsz, összefűzéshez egyszerre többet is.
-   **Vágott videó javítása** (kezdőképernyő): ha egy régebbi, 1.5 előtti változattal vágott videó elejét vagy
+   **Vágott videó javítása** (kezdőképernyő): ha egy régebbi, 1.7 előtti változattal vágott videó elejét vagy
    egészét a Galéria átugorja, javított másolatot ment róla, újrakódolás nélkül.
 4. A kész MP4 a **Filmek/Videovago** mappába kerül, a végén le is játszhatod vagy megoszthatod.
 

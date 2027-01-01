@@ -106,7 +106,21 @@ class LosslessCutter(
         keepAudio: Boolean,
         crop: PxRect?,
         progress: (Long) -> Unit,
-    ): Uri = saveVideo(ctx, name) { mux(it, segs, rotationCw, keepAudio, crop, progress) }
+    ): Uri {
+        val open = if (info.videoMime != LosslessCrop.AVC) OpenStarts.NONE
+        else OpenStarts.forCuts(ctx, src, info.videoTrack, segs.map { it.startUs })
+        return try {
+            saveVideo(ctx, name) { mux(it, segs, rotationCw, keepAudio, crop, open, progress) }
+        } catch (e: AvcStart.Unsupported) {
+            Log.w("Videovago", "open keyframes stay as they are: $e")
+            saveVideo(ctx, name) { mux(it, segs, rotationCw, keepAudio, crop, OpenStarts.NONE, progress) }
+        }
+    }
+
+    /** Copies the whole video, converting the keyframes of [open]. */
+    fun repair(name: String, open: OpenStarts.Plan, progress: (Long) -> Unit): Uri = saveVideo(ctx, name) {
+        mux(it, listOf(Segment(0, info.durationUs + 10_000_000)), 0, true, null, open, progress)
+    }
 
     private fun mux(
         fd: FileDescriptor,
@@ -114,6 +128,7 @@ class LosslessCutter(
         rotationCw: Int,
         keepAudio: Boolean,
         crop: PxRect?,
+        open: OpenStarts.Plan,
         progress: (Long) -> Unit,
     ) {
         val vEx = MediaExtractor()
@@ -128,7 +143,9 @@ class LosslessCutter(
             val vFmt = vEx.getTrackFormat(info.videoTrack)
             // Rotation is set once, explicitly, below.
             if (vFmt.containsKey(MediaFormat.KEY_ROTATION)) vFmt.removeKey(MediaFormat.KEY_ROTATION)
+            val avc = open.converter(configOf(vFmt))
             if (crop != null) cropFormat(vFmt, crop)
+            if (open.gaps) OpenStarts.allowGaps(vFmt)
             m.setOrientationHint(((info.rotation + rotationCw) % 360 + 360) % 360)
             info.location?.let { (lat, lon) -> runCatching { m.setLocation(lat, lon) } }
             val outV = try {
@@ -204,7 +221,8 @@ class LosslessCutter(
                     if (!vDone && vt <= at) {
                         // Frames shown before the keyframe (open-GOP leading pictures) can't be decoded: skip.
                         if (vt >= baseUs) {
-                            buf = copySample(vEx, m, outV, buf, bi, vt - baseUs + accUs, crop)
+                            buf = copySample(vEx, m, outV, buf, bi, vt - baseUs + accUs, crop, avc,
+                                start = vt in open.times && vEx.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0, gaps = open.gaps)
                             vEnd = max(vEnd, vt - baseUs + frameUs)
                             val now = System.nanoTime()
                             if (now - lastProgress > 80_000_000L) {
@@ -266,6 +284,9 @@ class LosslessCutter(
         bi: MediaCodec.BufferInfo,
         ptsUs: Long,
         crop: PxRect? = null,
+        avc: AvcStart? = null,
+        start: Boolean = false,
+        gaps: Boolean = false,
     ): ByteBuffer {
         var buf = buf0
         val need = ex.sampleSize
@@ -275,11 +296,15 @@ class LosslessCutter(
         if (size < 0) return buf
         // Some recorders repeat the sequence header inside the stream: crop those as well.
         val raw = buf
-        if (crop != null && LosslessCrop.hasSps(info.videoMime, size) { raw.get(it) }) {
-            val bytes = ByteArray(size)
+        val hasSps = (crop != null || avc != null) && LosslessCrop.hasSps(info.videoMime, size) { raw.get(it) }
+        if (hasSps || start || avc?.active == true) {
+            var bytes = ByteArray(size)
             buf.position(0)
             buf.get(bytes)
-            val cropped = LosslessCrop.rewrite(info.videoMime, bytes, crop)
+            if (avc != null) bytes = avc.convert(bytes, start)
+            if (hasSps && crop != null) bytes = LosslessCrop.rewrite(info.videoMime, bytes, crop)
+            if (hasSps && gaps) bytes = AvcStart.allowGaps(bytes)
+            val cropped = bytes
             size = cropped.size
             if (size > buf.capacity()) buf = ByteBuffer.allocateDirect(size * 2)
             buf.clear()

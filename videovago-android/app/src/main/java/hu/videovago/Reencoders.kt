@@ -75,6 +75,10 @@ class VideoReencoder(
             e.start()
             val d = MediaCodec.createDecoderByType(info.videoMime)
             dec = d
+            val open = if (info.videoMime != LosslessCrop.AVC) OpenStarts.NONE
+            else OpenStarts.forCuts(ctx, part.clip.uri, info.videoTrack, listOf(part.startUs))
+            val avc = open.converter(LosslessCutter.configOf(inFmt))
+            if (open.gaps) OpenStarts.allowGaps(inFmt)
             d.configure(inFmt, r.input, null, 0)
             d.start()
 
@@ -92,9 +96,22 @@ class VideoReencoder(
                 if (cancelled()) throw LosslessCutter.Cancelled()
                 if (System.nanoTime() - lastWork > 20_000_000_000L) throw IOException("A videó átalakítása elakadt.")
                 if (!fed) {
+                    // pictures shown before the first keyframe can't be decoded
+                    if (avc != null) while (ex.sampleTime >= 0 && ex.sampleTime < open.times.first()) ex.advance()
                     val i = d.dequeueInputBuffer(2_000)
                     if (i >= 0) {
-                        val n = ex.readSampleData(d.getInputBuffer(i)!!, 0)
+                        val buf = d.getInputBuffer(i)!!
+                        var n = ex.readSampleData(buf, 0)
+                        val start = ex.sampleTime in open.times
+                        if (n > 0 && avc != null && (start || avc.active)) {
+                            val bytes = ByteArray(n)
+                            buf.position(0)
+                            buf.get(bytes)
+                            val full = avc.convert(bytes, start)
+                            buf.clear()
+                            buf.put(full)
+                            n = full.size
+                        }
                         if (n < 0) {
                             d.queueInputBuffer(i, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
                             fed = true
