@@ -321,7 +321,7 @@ class LosslessCutter(
                     write(it.fileDescriptor)
                     // the file is complete already: a failure here must not lose it
                     val r = runCatching { Mp4Timing.fix(it.fileDescriptor) }
-                    Log.i("Videovago", "timing: " + r.getOrElse { e -> "failed: $e" })
+                    Log.i("Videovago", "timing: " + r.fold({ x -> x.text }, { e -> "failed: $e" }))
                 }
                 values.clear()
                 values.put(MediaStore.Video.Media.IS_PENDING, 0)

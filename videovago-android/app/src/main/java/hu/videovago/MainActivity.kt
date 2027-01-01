@@ -2,12 +2,16 @@ package hu.videovago
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
 import android.view.View
+import android.view.WindowManager
 import android.widget.Toast
 
 /** Start screen: pick a video (or receive one via Share), then choose the editing mode. */
@@ -18,6 +22,7 @@ class MainActivity : Activity() {
         setContentView(R.layout.activity_main)
         findViewById<View>(R.id.tileOpen).setOnClickListener { pickVideo() }
         findViewById<View>(R.id.tileJoin).setOnClickListener { pickVideos() }
+        findViewById<View>(R.id.tileRepair).setOnClickListener { pickBroken() }
         if (savedInstanceState == null) handleIntent(intent)
     }
 
@@ -67,6 +72,87 @@ class MainActivity : Activity() {
             val list = pickedVideos(this, data)
             if (list.isNotEmpty()) openJoin(list)
         }
+        if (requestCode == REQ_REPAIR && resultCode == RESULT_OK && data != null) {
+            val list = pickedVideos(this, data)
+            if (list.isNotEmpty()) repair(list)
+        }
+    }
+
+    private fun pickBroken() {
+        AlertDialog.Builder(this)
+            .setTitle("Vágott videó javítása")
+            .setMessage(
+                "Ha a Galéria átugorja egy korábban ezzel az appal vágott videó elejét vagy az egészet, itt helyrehozható.\n\n" +
+                    "Javított másolat készül, újrakódolás nélkül. A mostani videó is megmarad, ezért elég szabad hely kell hozzá. " +
+                    "Hosszan nyomva több videót is kijelölhetsz."
+            )
+            .setPositiveButton("Videók kiválasztása") { _, _ ->
+                @Suppress("DEPRECATION")
+                startActivityForResult(videoPicker(this, multiple = true), REQ_REPAIR)
+            }
+            .setNegativeButton("Mégse", null)
+            .show()
+    }
+
+    private fun repair(list: List<Uri>) {
+        val worker = Repairer(applicationContext)
+        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LOCKED       // keeps this screen while copying
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        val dlg = AlertDialog.Builder(this)
+            .setTitle("Javítás")
+            .setMessage("1/${list.size}")
+            .setCancelable(false)
+            .setNegativeButton("Mégse") { _, _ -> worker.cancelled = true }
+            .show()
+        Thread {
+            val lines = mutableListOf<String>()
+            val details = mutableListOf<String>()
+            var saved = 0
+            for ((i, u) in list.withIndex()) {
+                if (worker.cancelled) break
+                var shown = -1
+                try {
+                    val r = worker.repair(u) { p ->
+                        val pc = (p * 100).toInt()
+                        if (pc != shown) {
+                            shown = pc
+                            runOnUiThread { dlg.setMessage("${i + 1}/${list.size}: $pc%") }
+                        }
+                    }
+                    details += "${r.name}: ${r.report.text}"
+                    if (r.saved != null) saved++
+                    val rep = r.report
+                    lines += "${r.name}: " + when {
+                        r.saved == null -> "nem találtam benne javítható hibát, nem készült másolat."
+                        rep.skipped >= rep.pictures -> "javítva (a Galéria az egész videót kihagyta volna)."
+                        rep.skipped > 0 -> "javítva (a Galéria az elejéből ${rep.skipped} képkockát kihagyott volna)."
+                        else -> "készült másolat, de az ismert hiba nem volt benne. Nézd meg, így jól megy-e."
+                    }
+                } catch (e: LosslessCutter.Cancelled) {
+                    break
+                } catch (e: Exception) {
+                    lines += "${u.lastPathSegment}: nem sikerült. ${e.message ?: e}"
+                    details += "${u.lastPathSegment}: $e"
+                }
+            }
+            if (worker.cancelled) lines += "Megszakítva."
+            runOnUiThread {
+                window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                dlg.dismiss()
+                AlertDialog.Builder(this)
+                    .setTitle("Javítás kész")
+                    .setMessage(lines.joinToString("\n\n") + if (saved > 0) "\n\nHelye: Filmek/Videovago, a név végén: _javitott" else "")
+                    .setPositiveButton("OK", null)
+                    .setNeutralButton("Részletek másolása") { _, _ ->
+                        getSystemService(ClipboardManager::class.java)
+                            .setPrimaryClip(ClipData.newPlainText("Videóvágó", details.joinToString("\n")))
+                        Toast.makeText(this, "Vágólapra másolva", Toast.LENGTH_SHORT).show()
+                    }
+                    .show()
+            }
+        }.start()
     }
 
     private fun openJoin(list: List<Uri>) {
@@ -97,6 +183,7 @@ class MainActivity : Activity() {
     companion object {
         private const val REQ_OPEN = 1
         private const val REQ_JOIN = 2
+        private const val REQ_REPAIR = 3
 
         /**
          * The system file picker, with the installed gallery apps listed in its side menu.
