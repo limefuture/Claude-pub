@@ -164,12 +164,12 @@ if P in('late8','gap','surr','good','made'):
         sh('ffmpeg -y -v error -i u.mp4 -c copy -movflags cmaf+delay_moov s_cmaf.mp4'); sh(f'adb push s_cmaf.mp4 {D}'); begin(f'-d file://{D}s_cmaf.mp4 --ez multi false'); tap(dump(),'btnExport'); print('made',got('made.mp4')); boxes('made.mp4')
         print(sh('adb install -r videovago-android/app/build/outputs/apk/release/app-release.apk'))
     for f in(P,):
-        print('-----',f); audio(f+'.mp4'); A('rm -f /sdcard/DCIM/*.mp4 /sdcard/Movies/Videovago/*'); play(f+'.mp4','before_'+f)
+        print('-----',f); audio(f+'.mp4'); A('rm -f /sdcard/DCIM/*.mp4'+('' if f=='made' else ' /sdcard/Movies/Videovago/*')); play(f+'.mp4','before_'+f)
         A('am force-stop hu.videovago; am start -W -n hu.videovago/.MainActivity'); time.sleep(2); tap(dump(),'tileRepair'); d=dump(); tap(d,[k for k in d if k.upper()=='T:VIDEÓK KIVÁLASZTÁSA'][0]); time.sleep(4)
-        d=dump(); q=[k for k in d if k.startswith('T:') and 'before_'+f in k]
+        d=dump(); q=[k for k in d if k.startswith('T:') and ('s_cmaf_vagott' if f=='made' else 'before_'+f) in k]
         if not q: print('NOT IN PICKER',[k for k in d if k.startswith('T:')]); shot('picker_'+f); continue
         tap(d,q[0]); time.sleep(5); d=dump(); print([x[0] for k,x in d.items() if k.startswith('T:')]); shot('done_'+f)
-        n=A('ls /sdcard/Movies/Videovago').split(); print(n)
+        n=[x for x in A('ls /sdcard/Movies/Videovago').split() if 'javitott' in x]; print(n)
         if n: sh(f'adb pull /sdcard/Movies/Videovago/{n[0]} rep.mp4'); same('rep.mp4',[('made.mp4' if f=='made' else 'u.mp4',0,None)]); audio('rep.mp4'); sound('rep.mp4'); play('rep.mp4','after_'+f)
 elif P=='cut':
     sh('ffmpeg -y -v error -i u.mp4 -c copy -movflags frag_keyframe+empty_moov+default_base_moof s_frag.mp4; ffmpeg -y -v error -i u.mp4 -c copy -movflags cmaf+delay_moov s_cmaf.mp4; ffmpeg -y -v error -i u.mp4 -c copy s_mkv.mkv; ffmpeg -y -v error -i u.mp4 -c copy s_ts.ts; cp u.mp4 s_plain.mp4; ffmpeg -y -v error -i u.mp4 -c copy -movflags frag_keyframe+empty_moov+default_base_moof+global_sidx s_sidx.mp4; ffmpeg -y -v error -i u.mp4 -itsoffset 4 -i u.mp4 -map 0:v -map 1:a -c copy -t 8 s_late.mp4')
@@ -178,7 +178,7 @@ elif P=='cut':
         d=dump(); tap(d,'btnStartNext')
         if 'plain' not in f and 'ts.ts' not in f and 'late' not in f: tap(d,'btnStartNext')
         print(times(dump())); tap(d,'btnExport'); o='out_'+f.replace('.','_')+'.mp4'
-        if got(o): shot('msg_'+f); print([x for x in dump() if 'Android' in x]); same(o,[(f,96 if 'cmaf' in f else 48,None)]); audio(o); sound(o); play(o,'c_'+f.replace('.','_'))
+        if got(o): shot('msg_'+f); print(A('logcat -d -s Videovago')[-500:]); sh(f'ffmpeg -v error -i {o} -map 0:a -c copy -f data n.bin -y'); print('BYTES',os.path.getsize('n.bin'),sh(f'ffprobe -v error -select_streams a -show_entries packet=size -of csv=p=0 {o}').split()[:12]); print([x for x in dump() if 'Android' in x]); same(o,[(f,96 if 'cmaf' in f else 48,None)]); audio(o); sound(o); play(o,'c_'+f.replace('.','_'))
         else: shot('fail_'+f); print([x[0] for k,x in dump().items() if k.startswith('T:')])
     print(A('logcat -d -s Videovago')[-900:])
 else:

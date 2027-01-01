@@ -470,6 +470,7 @@ class LosslessCutter(
                 if (at >= 0) {
                     val s = SoundFiller.check(ctx, uri, at) { false }
                     val stated = if (af!!.containsKey(MediaFormat.KEY_DURATION)) af.getLong(MediaFormat.KEY_DURATION) else 0L
+                    Log.i("Videovago", "sound: samples ${s.samples}, ${s.firstUs}..${s.lastUs}, stated $stated, video $durationUs, holes ${s.holes.take(4)}")
                     if (s.samples == 0) {
                         soundFault = "nem olvasható"
                         at = -1
