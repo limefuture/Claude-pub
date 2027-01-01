@@ -11,6 +11,7 @@ import android.net.Uri
 import android.os.Environment
 import android.provider.MediaStore
 import android.provider.OpenableColumns
+import android.util.Log
 import java.io.FileDescriptor
 import java.io.IOException
 import java.nio.ByteBuffer
@@ -316,7 +317,12 @@ class LosslessCutter(
             try {
                 val pfd = resolver.openFileDescriptor(uri, "rw")
                     ?: throw IOException("Nem írható a kimeneti fájl.")
-                pfd.use { write(it.fileDescriptor) }
+                pfd.use {
+                    write(it.fileDescriptor)
+                    // the file is complete already: a failure here must not lose it
+                    val r = runCatching { Mp4Timing.fix(it.fileDescriptor) }
+                    Log.i("Videovago", "timing: " + r.getOrElse { e -> "failed: $e" })
+                }
                 values.clear()
                 values.put(MediaStore.Video.Media.IS_PENDING, 0)
                 try {

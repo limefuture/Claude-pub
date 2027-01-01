@@ -24,7 +24,7 @@ def shot(name):
     print('IMG',name,base64.b64encode(open('s.jpg','rb').read()).decode())
 def times(d): return [d.get(k,('?',))[0] for k in('txtStart','txtTotal','txtEnd')]
 sh('adb root');time.sleep(3);sh('adb wait-for-device')
-A('wm size 1080x2280; wm density 480; settings put global window_animation_scale 0; settings put global transition_animation_scale 0')
+A('wm size 1080x1920; wm density 480; settings put global window_animation_scale 0; settings put global transition_animation_scale 0')
 print(sh('adb install -r videovago-android/app/build/outputs/apk/release/app-release.apk'))
 
 import json,urllib.request,struct,zlib
@@ -39,8 +39,8 @@ def mk(n,r,o): sh(f"ffmpeg -y -v error {V.format(r=r).replace('[0][1]overlay=x=-
 
 JIT=",settb=1/90000,setpts=PTS+floor(random(1)*900)[v]"
 def mkj(n,o): sh(f'ffmpeg -y -v error -f lavfi -i color=c=navy:s=640x360:r=60:d=8 -f lavfi -i color=c=yellow:s=640x120:r=60:d=8 -f lavfi -i sine=d=8:r=48000 -filter_complex "[0][1]overlay=x=-640+80*t:y=120{JIT}" -map "[v]" -map 2 -fps_mode passthrough -enc_time_base 1/90000 -video_track_timescale 90000 -c:a aac -pix_fmt yuv420p {o} {n}.mp4')
-mkj('jnob','-c:v libx264 -bf 0 -g 60 -keyint_min 60'); mkj('jb1','-c:v libx264 -bf 1 -b_strategy 0 -g 60 -keyint_min 60'); mkj('jb3','-c:v libx264 -bf 3 -b_strategy 0 -b_pyramid normal -g 60 -keyint_min 60'); mkj('jhevc','-c:v libx265 -tag:v hvc1 -x265-params bframes=3:b-adapt=0:keyint=60:min-keyint=60:open-gop=0:scenecut=0:log-level=error')
-CLIPS=('jnob','jb1','jb3','jhevc')
+mkj('jnob','-c:v libx264 -bf 0 -g 60 -keyint_min 60'); mkj('jb1','-c:v libx264 -bf 1 -b_strategy 0 -g 60 -keyint_min 60'); mkj('jb3','-c:v libx264 -bf 3 -b_strategy 0 -x264-params b-pyramid=normal -g 60 -keyint_min 60'); mkj('jhevc','-c:v libx265 -tag:v hvc1 -x265-params bframes=3:b-adapt=0:keyint=60:min-keyint=60:open-gop=0:scenecut=0:log-level=error')
+CLIPS=('jnob','jb3','jhevc','again')
 def exo(f):
     """what an edit-list aware player that restarts at a sync sample would drop"""
     b=open(f,'rb').read(); out=[]; walk(b,0,len(b),'',out); T=[]
@@ -110,10 +110,23 @@ if os.environ.get('API')=='34':
         print('\n'.join('SRC '+l for l in L[k-3:k+165]))
     except Exception as e: print('SRC FAIL',e)
 for f in CLIPS:
-    print('=====',f); sh(f'adb push {f}.mp4 {D}'); A(f'chown -R {uid}:{uid} {D}; restorecon -R {D}; rm -f /sdcard/Movies/Videovago/*; am force-stop hu.videovago; am start -W -n hu.videovago/.EditorActivity -d file://{D}{f}.mp4 --ez multi false'); time.sleep(4)
+    if f=='again': sh('cp out_jb3.mp4 again.mp4')
+    print('=====',f); A('logcat -c'); sh(f'adb push {f}.mp4 {D}'); A(f'chown -R {uid}:{uid} {D}; restorecon -R {D}; rm -f /sdcard/Movies/Videovago/*; am force-stop hu.videovago; am start -W -n hu.videovago/.EditorActivity -d file://{D}{f}.mp4 --ez multi false'); time.sleep(4)
     d=dump(); tap(d,'btnStartNext'); tap(d,'btnEndPrev'); print(times(dump())); tap(d,'btnExport'); time.sleep(4)
     n=A('ls /sdcard/Movies/Videovago').strip().splitlines()
     if not n: print('NO OUTPUT'); continue
     o=f'out_{f}.mp4'; sh(f'adb pull "/sdcard/Movies/Videovago/{n[0]}" {o}'); exo(o); print(sh(f'ffprobe -v error -show_entries stream=codec_type,start_time,duration -of compact {o}'))
+    print('  LOG',[l[-120:] for l in A('logcat -d -s Videovago').splitlines() if 'timing' in l])
+    F=lambda x:[l.split(',')[-1].strip() for l in sh(f'ffmpeg -v error -i {x} -map 0:v -fps_mode passthrough -f framemd5 -').splitlines() if l[:1]!='#']
+    P=lambda x:sorted(float(v.strip(',')) for v in sh(f'ffprobe -v error -select_streams v -show_entries packet=pts_time -of csv=p=0 {x}').split())
+    S=F(f+'.mp4'); T=F(o); k=next((i for i in range(len(S)) if S[i:i+len(T)]==T),None); ps,pt=P(f+'.mp4'),P(o)
+    print('  PICTURES',len(T),'of',len(S),'same as source from',k,'max timing error ms',round(1000*max(abs((a-pt[0])-(b-ps[k])) for a,b in zip(pt,ps[k:])),3) if k is not None else None,'first pts',pt[0])
     play(o,'cut_'+f)
 play('jb3.mp4','orig_jb3')
+print('===== wrong start point, one keyframe and several')
+def spoil(src,dst,add):
+    b=bytearray(open(src,'rb').read()); i=b.index(b'elst'); n=struct.unpack('>I',b[i+8:i+12])[0]; at=i+12+12*(n-1)+4
+    m=struct.unpack('>i',b[at:at+4])[0]; b[at:at+4]=struct.pack('>i',m+add); open(dst,'wb').write(b); print('media time',m,'->',m+add)
+spoil('jb3.mp4','bad.mp4',9000); play('bad.mp4','bad_several')
+sh('ffmpeg -y -v error -i jb3.mp4 -map 0:v -c copy -t 0.9 one.mp4'); spoil('one.mp4','bad1.mp4',9000); play('bad1.mp4','bad_one')
+print('CRASHES:',A('logcat -d -b crash')[-800:])

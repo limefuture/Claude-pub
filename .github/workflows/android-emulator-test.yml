@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        api: ["30", "33", "34", "35"]
+        api: ["30", "34", "35", "36"]
     env:
       API: ${{ matrix.api }}
       ANDROID_AVD_HOME: /home/runner/avd
@@ -31,6 +31,7 @@ jobs:
           yes | $SM "platform-tools" "emulator" "system-images;android-${{ matrix.api }};google_apis;x86_64" > sdk.log 2>&1 || tail -20 sdk.log
           mkdir -p $ANDROID_AVD_HOME
           echo no | $BIN/avdmanager create avd -n t -k "system-images;android-${{ matrix.api }};google_apis;x86_64" --force > avd.log 2>&1 || tail avd.log
+          printf 'hw.lcd.width=1080\nhw.lcd.height=1920\nhw.lcd.density=480\n' >> $ANDROID_AVD_HOME/t.avd/config.ini
           wait
           (cd videovago-android && chmod +x gradlew && ./gradlew --no-daemon -q assembleRelease)
       - name: Test
