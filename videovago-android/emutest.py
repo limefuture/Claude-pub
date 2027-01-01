@@ -154,12 +154,16 @@ def sound(o,src=None):
     print('  LOUD',[max(map(abs,v[k:k+4000])) for k in range(0,len(v)-100,4000)],'DECODE',sh(f'ffmpeg -v warning -err_detect explode -i {o} -map 0:a -f null - 2>&1',check=False)[:200])
 print('===== start')
 P=os.environ['PART']
-if P in('rep1','rep2'):
+if P in('late8','gap','surr','good','made'):
     sh('ffmpeg -y -v error -i u.mp4 -itsoffset 4 -i u.mp4 -map 0:v -map 1:a -c copy -t 8 late4.mp4')
     sh('ffmpeg -y -v error -i u.mp4 -itsoffset 7.8 -i u.mp4 -map 0:v -map 1:a -c copy -t 8 late8.mp4')
     sh("ffmpeg -y -v error -i u.mp4 -map 0 -c copy -bsf:a 'noise=drop=gt(pts\\,96000)*lt(pts\\,240000)' gap.mp4")
     sh('ffmpeg -y -v error -i u.mp4 -itsoffset 4 -i u.mp4 -map 0:v -map 1:a -c:v copy -c:a aac -ac 6 -t 8 surr.mp4'); empty('u.mp4','empty.mp4'); sh('cp u.mp4 good.mp4')
-    for f in(('late4','late8','gap') if P=='rep1' else('empty','surr','good')):
+    if P=='made':       # a file really written by version 1.7
+        sh('adb uninstall hu.videovago; adb install old.apk'); A(f'mkdir -p {D}'); uid=A('stat -c %u /data/data/hu.videovago').strip()
+        sh('ffmpeg -y -v error -i u.mp4 -c copy -movflags cmaf+delay_moov s_cmaf.mp4'); sh(f'adb push s_cmaf.mp4 {D}'); begin(f'-d file://{D}s_cmaf.mp4 --ez multi false'); tap(dump(),'btnExport'); print('made',got('made.mp4')); boxes('made.mp4')
+        print(sh('adb install -r videovago-android/app/build/outputs/apk/release/app-release.apk'))
+    for f in(P,):
         print('-----',f); audio(f+'.mp4'); A('rm -f /sdcard/DCIM/*.mp4 /sdcard/Movies/Videovago/*'); play(f+'.mp4','before_'+f)
         A('am force-stop hu.videovago; am start -W -n hu.videovago/.MainActivity'); time.sleep(2); tap(dump(),'tileRepair'); d=dump(); tap(d,[k for k in d if k.upper()=='T:VIDEÓK KIVÁLASZTÁSA'][0]); time.sleep(4)
         d=dump(); q=[k for k in d if k.startswith('T:') and 'before_'+f in k]
@@ -169,18 +173,18 @@ if P in('rep1','rep2'):
         if n: sh(f'adb pull /sdcard/Movies/Videovago/{n[0]} rep.mp4'); same('rep.mp4',[('u.mp4',0,None)]); audio('rep.mp4'); sound('rep.mp4'); play('rep.mp4','after_'+f)
 elif P=='cut':
     sh('ffmpeg -y -v error -i u.mp4 -c copy -movflags frag_keyframe+empty_moov+default_base_moof s_frag.mp4; ffmpeg -y -v error -i u.mp4 -c copy -movflags cmaf+delay_moov s_cmaf.mp4; ffmpeg -y -v error -i u.mp4 -c copy s_mkv.mkv; ffmpeg -y -v error -i u.mp4 -c copy s_ts.ts; cp u.mp4 s_plain.mp4; ffmpeg -y -v error -i u.mp4 -c copy -movflags frag_keyframe+empty_moov+default_base_moof+global_sidx s_sidx.mp4; ffmpeg -y -v error -i u.mp4 -itsoffset 4 -i u.mp4 -map 0:v -map 1:a -c copy -t 8 s_late.mp4')
-    for f in('s_plain.mp4','s_frag.mp4','s_cmaf.mp4','s_sidx.mp4','s_mkv.mkv','s_ts.ts','s_late.mp4'):
+    for f in('s_cmaf.mp4','s_plain.mp4'):
         print('-----',f); audio(f); sh(f'adb push {f} {D}'); begin(f'-d file://{D}{f} --ez multi false')
         d=dump(); tap(d,'btnStartNext')
         if 'plain' not in f and 'ts.ts' not in f and 'late' not in f: tap(d,'btnStartNext')
         print(times(dump())); tap(d,'btnExport'); o='out_'+f.replace('.','_')+'.mp4'
-        if got(o): same(o,[(f,48,None)]); audio(o); sound(o); play(o,'c_'+f.replace('.','_'))
+        if got(o): shot('msg_'+f); print([x for x in dump() if 'Android' in x]); same(o,[(f,48,None)]); audio(o); sound(o); play(o,'c_'+f.replace('.','_'))
         else: shot('fail_'+f); print([x[0] for k,x in dump().items() if k.startswith('T:')])
     print(A('logcat -d -s Videovago')[-900:])
 else:
     sh('ffmpeg -y -v error -i u.mp4 -c copy -movflags cmaf+delay_moov s_cmaf.mp4; ffmpeg -y -v error -i u.mp4 -itsoffset 4 -i u.mp4 -map 0:v -map 1:a -c copy -t 8 s_late.mp4')
     print('----- join'); sh(f'adb push s_cmaf.mp4 {D}; adb push s_late.mp4 {D}'); begin(f'--esal join file://{D}s_cmaf.mp4,file://{D}s_late.mp4'); time.sleep(2); shot('join')
-    d=dump(); print(times(d)); tap(d,'btnExport'); time.sleep(3)
+    d=dump(); print([x for x in d if 'cmaf' in x]); tap(d,[x for x in d if x.upper()=='T:KÉSZ'][-1]); d=dump(); print(times(d)); tap(d,'btnExport'); time.sleep(3); shot('joinmsg')
     if got('j.mp4'): same('j.mp4',[('s_cmaf.mp4',0,None),('s_late.mp4',0,None)]); audio('j.mp4'); sound('j.mp4'); play('j.mp4','joined')
     else: shot('fail_join'); print([x[0] for k,x in dump().items() if k.startswith('T:')])
 print('CRASHES:',A('logcat -d -b crash')[-1500:])

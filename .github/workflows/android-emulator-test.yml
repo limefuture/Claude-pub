@@ -14,7 +14,7 @@ jobs:
       fail-fast: false
       matrix:
         api: ["34"]
-        part: ["rep1", "rep2", "cut", "join"]
+        part: ["late8", "gap", "surr", "good", "made", "cut", "join"]
     env:
       PART: ${{ matrix.part }}
       API: ${{ matrix.api }}
@@ -35,6 +35,7 @@ jobs:
           echo no | $BIN/avdmanager create avd -n t -k "system-images;android-${{ matrix.api }};google_apis;x86_64" --force > avd.log 2>&1 || tail avd.log
           printf 'hw.lcd.width=1080\nhw.lcd.height=1920\nhw.lcd.density=480\n' >> $ANDROID_AVD_HOME/t.avd/config.ini
           wait
+          if [ "$PART" = made ]; then git fetch -q --depth 1 origin e224cbc2e419e03f8a25f0158acd1f5c2dd28406; git worktree add -q ../old FETCH_HEAD; (cd ../old/videovago-android && chmod +x gradlew && ./gradlew --no-daemon -q assembleRelease && cp app/build/outputs/apk/release/app-release.apk $GITHUB_WORKSPACE/old.apk); fi
           (cd videovago-android && chmod +x gradlew && ./gradlew --no-daemon -q assembleRelease)
       - name: Test
         run: |

@@ -46,6 +46,8 @@ class VideoInfo(
     val audioChannels: Int,
     /** Plain AAC-LC, the kind every phone's encoder produces. */
     val audioIsLc: Boolean,
+    /** There is a sound track, but Android can't read it (or it is empty); treated as no sound. */
+    val soundUnreadable: Boolean = false,
 )
 
 /**
@@ -417,6 +419,11 @@ class LosslessCutter(
                     else if (at < 0 && mime.startsWith("audio/")) at = i
                 }
                 require(vt >= 0) { "Nincs videósáv a fájlban." }
+                // some fragmented files: the track is listed, but not a single sample comes out
+                val unreadable = at >= 0 && MediaExtractor().run {
+                    try { setDataSource(ctx, uri, null); selectTrack(at); sampleTrackIndex < 0 } finally { release() }
+                }
+                if (unreadable) at = -1
                 val vf = ex.getTrackFormat(vt)
                 val af = if (at >= 0) ex.getTrackFormat(at) else null
 
@@ -500,6 +507,7 @@ class LosslessCutter(
                     audioRate = audioInt(MediaFormat.KEY_SAMPLE_RATE),
                     audioChannels = audioInt(MediaFormat.KEY_CHANNEL_COUNT),
                     audioIsLc = audioLc,
+                    soundUnreadable = unreadable,
                 )
             } finally {
                 ex.release()

@@ -56,7 +56,10 @@ class Repairer(private val ctx: Context) {
         val check = if (info.videoMime != LosslessCrop.AVC) null
         else OpenStarts.inFile(ctx, src, info.videoTrack, { cancelled }) { onProgress(0.3f * it / length) }
         if (check != null) text += ", ${check.text}"
-        val plan = check?.plan ?: OpenStarts.NONE
+        // a copy must not lose sound that is there but can't be read
+        val lost = info.soundUnreadable && !report.emptySound
+        if (lost) text += ", sound unreadable"
+        val plan = check?.plan?.takeIf { !lost } ?: OpenStarts.NONE
         if (plan.times.isNotEmpty() || bad != null) {
             val cutter = LosslessCutter(ctx, src, info)
             val uri = cutter.repair("${base}_javitott.mp4", plan, keepAudio = sound != null && sound.samples > 0) {
